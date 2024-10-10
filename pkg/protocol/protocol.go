@@ -1,8 +1,13 @@
 package protocol
 
 import (
+	"encoding/binary"
 	"fmt"
+	"net"
 	"net/netip"
+
+	ipv4header "github.com/brown-csci1680/iptcp-headers"
+	"github.com/google/netstack/tcpip/header"
 )
 
 func (ipStack *IPStack) SendIPPacket(dst netip.Addr, protocolNum uint8, data []byte) error {
@@ -21,10 +26,9 @@ func (ipStack *IPStack) SendIPPacket(dst netip.Addr, protocolNum uint8, data []b
 		return err
 	}
 
-	packet := append(...)
+	packet := append(ipHeaderBytes, data...)
 
-	// TODO: build sendPacket
-	err = iface.sendPacket()
+	err = iface.sendPacket(route.NextHop, packet)
 	if err != nil {
 		return err
 	}
@@ -67,13 +71,13 @@ func (ipStack *IPStack) findInterface(nextHop netip.Addr) (*Interface, error) {
 
 func buildIPHeader(iface *Interface, dst netip.Addr, protocolNum uint8, data []byte) ([]byte, error) {
 	ipHeader := ipv4header.IPv4Header{
-		Version:       4,
-		Len:           ipv4header.HeaderLen,
-		TotalLen:      ipv4header.HeaderLen + uint16(len(data)),
-		TTL:           64,
-		Protocol:      int(protocolNum),
-		Src:           iface.IPPrefix.Addr(),
-		Dst:           dst,
+		Version:  4,
+		Len:      ipv4header.HeaderLen,
+		TotalLen: ipv4header.HeaderLen + len(data),
+		TTL:      64,
+		Protocol: int(protocolNum),
+		Src:      iface.IPPrefix.Addr(),
+		Dst:      dst,
 	}
 
 	ipHeaderBytes, err := ipHeader.Marshal()
@@ -86,3 +90,24 @@ func buildIPHeader(iface *Interface, dst netip.Addr, protocolNum uint8, data []b
 	return ipHeaderBytes, nil
 }
 
+func (iface *Interface) sendPacket(nextHop netip.Addr, packet []byte) error {
+	destUDPAddr, err := iface.findNeighborUDPAddr(nextHop)
+	if err != nil {
+		return err
+	}
+
+	_, err = iface.UDPConn.WriteToUDP(packet, destUDPAddr)
+	if err != nil {
+		return err
+	}
+	return nil
+}
+
+func (iface *Interface) findNeighborUDPAddr(nextHop netip.Addr) (*net.UDPAddr, error) {
+	for _, neighbor := range iface.Neighbors {
+		if neighbor.IPAddr == nextHop {
+			return neighbor.UDPAddr, nil
+		}
+	}
+	return nil, fmt.Errorf("no neighbor info for next hop %s", nextHop)
+}
