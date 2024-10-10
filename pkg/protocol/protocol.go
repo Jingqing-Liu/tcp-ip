@@ -6,20 +6,17 @@ import (
 )
 
 func (ipStack *IPStack) SendIPPacket(dst netip.Addr, protocolNum uint8, data []byte) error {
-	// TODO: build findRoute
 	route, err := ipStack.findRoute(dst)
 	if err != nil {
 		return err
 	}
 
-	// TODO: build findInterface
-	iface, err := ipStack.findInterface()
+	iface, err := ipStack.findInterface(route.NextHop)
 	if err != nil {
 		return err
 	}
 
-	// TODO: build buildIPHeader
-	ipHeaderBytes, err := buildIPHeader()
+	ipHeaderBytes, err := buildIPHeader(iface, dst, protocolNum, data)
 	if err != nil {
 		return err
 	}
@@ -58,3 +55,34 @@ func (ipStack *IPStack) findRoute(dst netip.Addr) (*Route, error) {
 	}
 	return selectedRoute, nil
 }
+
+func (ipStack *IPStack) findInterface(nextHop netip.Addr) (*Interface, error) {
+	for _, itf := range ipStack.Interfaces {
+		if itf.IPPrefix.Contains(nextHop) {
+			return itf, nil
+		}
+	}
+	return nil, fmt.Errorf("no interface to host %s", nextHop)
+}
+
+func buildIPHeader(iface *Interface, dst netip.Addr, protocolNum uint8, data []byte) ([]byte, error) {
+	ipHeader := ipv4header.IPv4Header{
+		Version:       4,
+		Len:           ipv4header.HeaderLen,
+		TotalLen:      ipv4header.HeaderLen + uint16(len(data)),
+		TTL:           64,
+		Protocol:      int(protocolNum),
+		Src:           iface.IPPrefix.Addr(),
+		Dst:           dst,
+	}
+
+	ipHeaderBytes, err := ipHeader.Marshal()
+	if err != nil {
+		return nil, err
+	}
+	checksum := header.Checksum(ipHeaderBytes, 0)
+	binary.BigEndian.PutUint16(ipHeaderBytes[10:], checksum)
+
+	return ipHeaderBytes, nil
+}
+
