@@ -3,7 +3,7 @@ package tcp
 import (
 	"encoding/binary"
 	"fmt"
-	host_protocol "ip-team-26-love-and-peace/pkg/host-protocol"
+	"ip-team-26-love-and-peace/pkg/host_protocol"
 	"net/netip"
 	"os"
 	"sync"
