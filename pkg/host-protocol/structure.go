@@ -26,12 +26,15 @@ type Neighbor struct {
 
 // IPStack stands for IP protocol stack.
 type IPStack struct {
-	Interfaces             []*Interface
-	routes                 []Route
-	handlers               map[uint8]HandlerFunc
-	routeRequests          chan RouteRequest
-	handlerRequests        chan HandlerRequest
-	interfaceStateRequests chan InterfaceStateRequest
+	Interfaces []*Interface
+	routes     []Route
+	handlers   map[uint8]HandlerFunc
+	packetChan chan Packet
+}
+
+type Packet struct {
+	iface  *Interface
+	packet []byte
 }
 
 // Route stands for route table entry.
@@ -46,47 +49,11 @@ type RouteType int // Route type
 
 type HandlerFunc func(header *IPHeader, payload []byte) // Handler function type
 
-const (
-	RouteTypeStatic RouteType = iota
-	RouteTypeLocal
-)
-
 type IPHeader struct {
 	Header ipv4header.IPv4Header
 }
 
-// RouteRequest is used to request route operations.
-type RouteRequest struct {
-	Operation string
-	Route     Route
-	DestAddr  netip.Addr
-	ReplyChan chan RouteResponse
-}
-
-// RouteResponse is used to respond to route operations.
-type RouteResponse struct {
-	Route  *Route
-	Routes []Route
-	Err    error
-}
-
-// HandlerRequest is used to request handler operations.
-type HandlerRequest struct {
-	Operation string
-	Protocol  uint8
-	Handler   HandlerFunc
-	ReplyChan chan HandlerResponse
-}
-
-// HandlerResponse is used to respond to handler operations.
-type HandlerResponse struct {
-	Handler HandlerFunc
-	Err     error
-}
-
-// InterfaceStateRequest is used to request interface state operations.
-type InterfaceStateRequest struct {
-	InterfaceName string
-	State         bool
-	ReplyChan     chan error
-}
+const (
+	RouteTypeStatic RouteType = iota
+	RouteTypeLocal
+)

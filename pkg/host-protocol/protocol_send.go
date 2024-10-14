@@ -1,7 +1,6 @@
 package host_protocol
 
 import (
-	"encoding/binary"
 	"fmt"
 	"net"
 	"net/netip"
@@ -11,21 +10,12 @@ import (
 )
 
 // sendPacket sends a packet to the given destination.
-func (ipStack *IPStack) sendPacket(dst netip.Addr, protocolNum uint8, data []byte) error {
-	// Find route
-	replyChan := make(chan RouteResponse) // Create a channel to receive the route response
-	routeReq := RouteRequest{             // Create a route request
-		Operation: "find",
-		DestAddr:  dst,
-		ReplyChan: replyChan,
+func (ipStack *IPStack) SendIPPacket(dst netip.Addr, protocolNum uint8, data []byte) error {
+	// Find the route to the destination
+	route, err := ipStack.findRoute(dst)
+	if err != nil {
+		return err
 	}
-	ipStack.routeRequests <- routeReq // Send the route request to the IP stack
-	routeResp := <-replyChan          // Receive the route response
-	if routeResp.Err != nil {
-		return routeResp.Err
-	}
-
-	route := routeResp.Route // Get the route
 
 	// Determine the next hop
 	var nextHop netip.Addr
@@ -42,7 +32,7 @@ func (ipStack *IPStack) sendPacket(dst netip.Addr, protocolNum uint8, data []byt
 	}
 
 	// Build the IP header
-	ipHeader, err := buildIPHeader(iface, dst, protocolNum, data)
+	ipHeader, err := buildIPHeader(iface.IPAddr, dst, protocolNum, data)
 	if err != nil {
 		return err
 	}
@@ -56,6 +46,28 @@ func (ipStack *IPStack) sendPacket(dst netip.Addr, protocolNum uint8, data []byt
 		return err
 	}
 	return nil
+}
+
+// findRoute finds the route to the given destination.
+func (ipStack *IPStack) findRoute(dst netip.Addr) (*Route, error) {
+	var bestRoute *Route
+	longestPrefixLen := -1
+
+	for _, route := range ipStack.routes {
+		if route.Prefix.Contains(dst) {
+			if route.Prefix.Bits() > longestPrefixLen {
+				bestRoute = &route
+				longestPrefixLen = route.Prefix.Bits()
+			}
+		}
+
+	}
+	if bestRoute != nil {
+		return bestRoute, nil
+	} else {
+		return nil, fmt.Errorf("no route to host %s", dst)
+	}
+
 }
 
 // findInterface finds the interface to the given next hop.
@@ -77,35 +89,55 @@ func (ipStack *IPStack) findInterface(nextHop netip.Addr, interfaceName string) 
 	return nil, fmt.Errorf("no interface to host %s", nextHop)
 }
 
-func buildIPHeader(iface *Interface, dst netip.Addr, protocolNum uint8, data []byte) ([]byte, error) {
+func buildIPHeader(srcIP, dstIP netip.Addr, protocolNum uint8, data []byte) ([]byte, error) {
+	// Calculate the header length
+	hdrLen := ipv4header.HeaderLen // 20 bytes, no options
+
 	ipHeader := ipv4header.IPv4Header{
 		Version:  4,
-		Len:      ipv4header.HeaderLen,
-		TotalLen: ipv4header.HeaderLen + len(data),
+		Len:      hdrLen, // Set the header length
+		TOS:      0,
+		TotalLen: hdrLen + len(data),
+		ID:       0,
+		Flags:    ipv4header.HeaderFlags(0x2), // Don't Fragment
+		FragOff:  0,
 		TTL:      64,
 		Protocol: int(protocolNum),
-		Src:      iface.IPPrefix.Addr(),
-		Dst:      dst,
+		Checksum: 0, // Calculate later
+		Src:      srcIP,
+		Dst:      dstIP,
+		Options:  nil, // No options
 	}
 
+	// First serialization of the IP header
 	ipHeaderBytes, err := ipHeader.Marshal()
 	if err != nil {
 		return nil, err
 	}
 
-	// Calculate checksum
+	// Calculate the checksum
 	checksum := header.Checksum(ipHeaderBytes, 0)
-	binary.BigEndian.PutUint16(ipHeaderBytes[10:], checksum)
+	checksum = ^checksum
+	ipHeader.Checksum = int(checksum)
 
-	// Debugging output
+	// Re-serialize the IP header with the checksum
+	ipHeaderBytes, err = ipHeader.Marshal()
+	if err != nil {
+		return nil, err
+	}
+
+	// Print debug information
 	fmt.Printf("Constructed IP Header: %x\n", ipHeaderBytes)
-	fmt.Printf("Calculated Checksum: 0x%04x\n", checksum)
+	fmt.Printf("Calculated Checksum: 0x%x\n", checksum)
 
 	return ipHeaderBytes, nil
 }
 
 // sendPacket sends a packet to the given next hop.
 func (iface *Interface) sendPacket(nextHop netip.Addr, packet []byte) error {
+	if !iface.IsUp {
+		return fmt.Errorf("interface %s is down", iface.Name)
+	}
 	destUDPAddr, err := iface.findNeighborUDPAddr(nextHop)
 	if err != nil {
 		return err
@@ -113,7 +145,7 @@ func (iface *Interface) sendPacket(nextHop netip.Addr, packet []byte) error {
 
 	_, err = iface.UDPConn.WriteToUDP(packet, destUDPAddr)
 	if err != nil {
-		return err
+		return fmt.Errorf("failed to send packet: %w", err)
 	}
 	return nil
 }
