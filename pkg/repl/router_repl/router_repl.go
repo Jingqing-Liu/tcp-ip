@@ -126,13 +126,13 @@ func handleListRoutes(r *router_protocol.Router) {
 func handleInterfaceDown(r *router_protocol.Router, ifname string) {
 	err := r.IpStack.SetInterfaceState(ifname, false)
 	if err != nil {
-		fmt.Printf("Error: %v\n", err)
+		fmt.Printf("Error setting interface down: %v\n", err)
 	}
 }
 
 func handleInterfaceUp(r *router_protocol.Router, ifname string) {
 	err := r.IpStack.SetInterfaceState(ifname, true)
 	if err != nil {
-		fmt.Printf("Error: %v\n", err)
+		fmt.Printf("Error setting interface up: %v\n", err)
 	}
 }
