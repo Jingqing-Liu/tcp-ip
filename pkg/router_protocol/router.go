@@ -2,13 +2,13 @@ package router_protocol
 
 import (
 	"fmt"
-	"ip-team-26-love-and-peace/pkg/host_protocol"
 	"ip-team-26-love-and-peace/pkg/lnxconfig"
+	"ip-team-26-love-and-peace/pkg/protocol"
 	"net/netip"
 )
 
 // Create a new router instance
-func NewRouter(ipStack *host_protocol.IPStack, cfg *lnxconfig.IPConfig) *Router {
+func NewRouter(ipStack *protocol.IPStack, cfg *lnxconfig.IPConfig) *Router {
 	router := &Router{
 		IpStack:   ipStack,
 		Cfg:       cfg,
@@ -51,7 +51,7 @@ func (r *Router) initLocalRoutes() {
 				Timer:     &TimerEntry{}, // Initialize Timer
 			}
 			// Synchronized update ipStack.routes
-			r.IpStack.AddRoute(host_protocol.Route{
+			r.IpStack.AddRoute(protocol.Route{
 				Prefix:        iface.IPPrefix,
 				NextHop:       netip.Addr{},
 				InterfaceName: iface.Name,
@@ -80,7 +80,7 @@ func (r *Router) SetInterfaceState(ifname string, state bool) {
 					Interface: iface.Name,
 				}
 				// Synchronize updates to ipStack.routes
-				r.IpStack.AddRoute(host_protocol.Route{
+				r.IpStack.AddRoute(protocol.Route{
 					Prefix:        iface.IPPrefix,
 					NextHop:       netip.Addr{},
 					InterfaceName: iface.Name,
@@ -142,7 +142,7 @@ func (r *Router) AddRoute(prefix netip.Prefix, nextHop netip.Addr, cost uint32, 
 		Timer:     &TimerEntry{}, // Initialize Timer
 	}
 	// Synchronize updates to ipStack.routes
-	r.IpStack.AddRoute(host_protocol.Route{
+	r.IpStack.AddRoute(protocol.Route{
 		Prefix:        prefix,
 		NextHop:       nextHop,
 		InterfaceName: ifaceName,
