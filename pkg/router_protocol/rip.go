@@ -34,6 +34,8 @@ func (rip *RIPProtocol) Start() {
 	go rip.processUpdates()
 }
 
+// ******************** END PUBLIC *********************************************
+
 // handleRIPPacket handles RIP packets
 func (rip *RIPProtocol) handleRIPPacket(header *protocol.IPHeader, payload []byte) {
 	// parse RIP message
@@ -215,6 +217,7 @@ func (rip *RIPProtocol) sendRIPRequest() {
 	}
 
 	for _, neighbor := range rip.router.Neighbors {
+
 		rip.sendRIPMessage(neighbor.Addr, message)
 	}
 }
@@ -237,19 +240,20 @@ func (rip *RIPProtocol) sendRIPResponseTo(dest netip.Addr, _ bool) {
 	// make RIP message
 	for _, entry := range rip.router.Routes {
 		// implement Split Horizon with Poison Reverse
-		cost := entry.Cost
+		routeCost := entry.Cost
+
 		if entry.NextHop == dest && entry.NextHop.IsValid() {
-			cost = RIPInfinity
+			routeCost = RIPInfinity
 		}
 
-		if cost >= RIPInfinity {
-			cost = RIPInfinity
+		if routeCost >= RIPInfinity {
+			routeCost = RIPInfinity
 		}
 
 		addrBytes := entry.Prefix.Addr().As4()
 		mask := prefixLenToMask(entry.Prefix.Bits())
 		message.Entries = append(message.Entries, RIPEntity{
-			Cost:    cost,
+			Cost:    routeCost,
 			Address: binary.BigEndian.Uint32(addrBytes[:]),
 			Mask:    mask,
 		})
@@ -276,10 +280,10 @@ func (rip *RIPProtocol) sendRIPMessage(dest netip.Addr, msg *RIPMessage) {
 	}
 
 	// Sending messages through the IP stack
-	err = rip.router.IpStack.SendIPPacket(dest, RIPProtocolNumber, data)
-	if err != nil {
-		fmt.Printf("sendRIPMessage failed: %v\n", err)
-	}
+	_ = rip.router.IpStack.SendIPPacket(dest, RIPProtocolNumber, data)
+	// if err != nil {
+	// 	fmt.Printf("sendRIPMessage failed: %v\n", err)
+	// }
 }
 
 // serializeRIPMessage

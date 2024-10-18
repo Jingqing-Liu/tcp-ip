@@ -10,7 +10,7 @@ import (
 // Interface stands for network interface.
 type Interface struct {
 	Name      string
-	IPAddr    netip.Addr   // Assigned IP address
+	IPAddr    netip.Addr   // the source IP address used to construct the IP header.
 	IPPrefix  netip.Prefix // Network prefix
 	UDPAddr   *net.UDPAddr
 	UDPConn   *net.UDPConn
@@ -26,8 +26,8 @@ type Neighbor struct {
 
 // IPStack stands for IP protocol stack.
 type IPStack struct {
-	Interfaces []*Interface
-	routes     []Route
+	Interfaces []*Interface //access the interface list
+	routes     []Route      //access the routing table
 	handlers   map[uint8]HandlerFunc
 	packetChan chan Packet
 }
@@ -38,6 +38,8 @@ type Packet struct {
 }
 
 // Route stands for route table entry.
+
+// route.NextHop, route.InterfaceName: determine the next hop address and interface name.
 type Route struct {
 	Prefix        netip.Prefix
 	NextHop       netip.Addr

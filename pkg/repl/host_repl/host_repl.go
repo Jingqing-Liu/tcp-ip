@@ -84,6 +84,8 @@ func StartREPL(ipStack *protocol.IPStack) {
 	}
 }
 
+// ******************** END PUBLIC *********************************************
+
 func handleListInterfaces(ipStack *protocol.IPStack) {
 	fmt.Println("Name  Addr/Prefix State")
 	for _, iface := range ipStack.Interfaces {

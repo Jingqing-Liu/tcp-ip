@@ -38,33 +38,11 @@ func (r *Router) Start() {
 	r.Rip.Start()
 }
 
-// Initialize local direct routes
-func (r *Router) initLocalRoutes() {
-	for _, iface := range r.IpStack.Interfaces {
-		if iface.IsUp {
-			routeKey := iface.IPPrefix.String()
-			r.Routes[routeKey] = &RouteEntry{
-				Prefix:    iface.IPPrefix,
-				NextHop:   netip.Addr{}, // Local direct connection, no next hop
-				Cost:      0,
-				Interface: iface.Name,
-				Timer:     &TimerEntry{}, // Initialize Timer
-			}
-			// Synchronized update ipStack.routes
-			r.IpStack.AddRoute(protocol.Route{
-				Prefix:        iface.IPPrefix,
-				NextHop:       netip.Addr{},
-				InterfaceName: iface.Name,
-			})
-		}
-	}
-}
-
 // Set the interface state
 func (r *Router) SetInterfaceState(ifname string, state bool) {
 	err := r.IpStack.SetInterfaceState(ifname, state)
 	if err != nil {
-		fmt.Printf("设置接口状态失败: %v\n", err)
+		fmt.Printf("Set interface state failed: %v\n", err)
 		return
 	}
 	// Update local directly connected routes after an interface state change
@@ -155,4 +133,28 @@ func (r *Router) RemoveRoute(prefix netip.Prefix) {
 	delete(r.Routes, routeKey)
 	// Remove routes from ipStack.routes
 	r.IpStack.RemoveRoute(prefix)
+}
+
+// ******************** END PUBLIC *********************************************
+
+// Initialize local direct routes
+func (r *Router) initLocalRoutes() {
+	for _, iface := range r.IpStack.Interfaces {
+		if iface.IsUp {
+			routeKey := iface.IPPrefix.String()
+			r.Routes[routeKey] = &RouteEntry{
+				Prefix:    iface.IPPrefix,
+				NextHop:   netip.Addr{}, // Local direct connection, no next hop
+				Cost:      0,
+				Interface: iface.Name,
+				Timer:     &TimerEntry{}, // Initialize Timer
+			}
+			// Synchronized update ipStack.routes
+			r.IpStack.AddRoute(protocol.Route{
+				Prefix:        iface.IPPrefix,
+				NextHop:       netip.Addr{},
+				InterfaceName: iface.Name,
+			})
+		}
+	}
 }

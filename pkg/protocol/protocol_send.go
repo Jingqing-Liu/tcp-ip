@@ -9,7 +9,10 @@ import (
 	"github.com/google/netstack/tcpip/header"
 )
 
-// sendPacket sends a packet to the given destination.
+// SendIPPacket constructs and sends an IP packet to the specified destination address.
+// Finds routes based on destination addresses and determines next hops and interfaces.
+// Constructs IP headers and combines data to form complete packets.
+// Send the packet out using the selected interface.
 func (ipStack *IPStack) SendIPPacket(dst netip.Addr, protocolNum uint8, data []byte) error {
 	// Find the route to the destination
 	route, err := ipStack.findRoute(dst)
@@ -48,7 +51,10 @@ func (ipStack *IPStack) SendIPPacket(dst netip.Addr, protocolNum uint8, data []b
 	return nil
 }
 
-// findRoute finds the route to the given destination.
+// ******************** END PUBLIC *********************************************
+
+// findRoute Finds the best route to a given destination address in the routing table.
+// Use the Longest Prefix to find the most specific route.
 func (ipStack *IPStack) findRoute(dst netip.Addr) (*Route, error) {
 	var bestRoute *Route
 	longestPrefixLen := -1
@@ -69,7 +75,8 @@ func (ipStack *IPStack) findRoute(dst netip.Addr) (*Route, error) {
 	}
 }
 
-// findInterface finds the interface to the given next hop.
+// findInterface Finds the network interface used to send packets to the next hop.
+// Find the appropriate network interface to use for sending packets based on the interface name or next-hop address.
 func (ipStack *IPStack) findInterface(nextHop netip.Addr, interfaceName string) (*Interface, error) {
 	// If interface name is specified, find the interface by name.
 	if interfaceName != "" {
@@ -88,6 +95,8 @@ func (ipStack *IPStack) findInterface(nextHop netip.Addr, interfaceName string) 
 	return nil, fmt.Errorf("no interface to host %s", nextHop)
 }
 
+// Constructed the complete IPv4 header, including all necessary fields.
+// Calculated and set the checksum of the IP header. => ipHeader.Checksum
 func buildIPHeader(srcIP, dstIP netip.Addr, protocolNum uint8, data []byte) ([]byte, error) {
 	// Calculate the header length
 	hdrLen := ipv4header.HeaderLen // 20 bytes, no options
@@ -133,6 +142,9 @@ func buildIPHeader(srcIP, dstIP netip.Addr, protocolNum uint8, data []byte) ([]b
 }
 
 // sendPacket sends a packet to the given next hop.
+// Check the status of the interface to ensure that packets can be sent.
+// Find the UDP address to the next hop.
+// Send the packet to the next hop through the interface's UDP connection.
 func (iface *Interface) sendPacket(nextHop netip.Addr, packet []byte) error {
 	if !iface.IsUp {
 		return fmt.Errorf("interface %s is down", iface.Name)
@@ -150,6 +162,7 @@ func (iface *Interface) sendPacket(nextHop netip.Addr, packet []byte) error {
 }
 
 // findNeighborUDPAddr finds the UDP address of the neighbor.
+// Finds a neighbor in the neighbor list that matches the next-hop address and returns its UDP address.
 func (iface *Interface) findNeighborUDPAddr(nextHop netip.Addr) (*net.UDPAddr, error) {
 	for _, neighbor := range iface.Neighbors {
 		if neighbor.IPAddr == nextHop {

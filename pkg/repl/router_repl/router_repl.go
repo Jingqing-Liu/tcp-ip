@@ -81,6 +81,8 @@ func StartREPL(r *router_protocol.Router) {
 	}
 }
 
+// ******************** END PUBLIC *********************************************
+
 func handleListInterfaces(r *router_protocol.Router) {
 	fmt.Println("Name  Addr/Prefix State")
 	for _, iface := range r.IpStack.Interfaces {
