@@ -3,8 +3,7 @@ package router_protocol
 import (
 	"encoding/binary"
 	"fmt"
-	"ip-team-26-love-and-peace/pkg/host_protocol"
-
+	"ip-team-26-love-and-peace/pkg/protocol"
 	"net"
 	"net/netip"
 	"time"
@@ -36,7 +35,7 @@ func (rip *RIPProtocol) Start() {
 }
 
 // handleRIPPacket handles RIP packets
-func (rip *RIPProtocol) handleRIPPacket(header *host_protocol.IPHeader, payload []byte) {
+func (rip *RIPProtocol) handleRIPPacket(header *protocol.IPHeader, payload []byte) {
 	// parse RIP message
 	msg, err := parseRIPMessage(payload)
 	if err != nil {
@@ -123,7 +122,6 @@ func (rip *RIPProtocol) updateRoutingTable(msg *RIPMessage) {
 		if !exists || newCost < existingEntry.Cost {
 			// update route
 			rip.router.AddRoute(prefix, msg.From, newCost, "")
-
 			// reset route timer
 			rip.resetRouteTimer(key)
 			// trigger update
@@ -152,6 +150,7 @@ func (rip *RIPProtocol) startGarbageCollection(key string) {
 	}
 }
 
+// resetRouteTimer
 func (rip *RIPProtocol) resetRouteTimer(key string) {
 	entry := rip.router.Routes[key]
 	if entry == nil {
