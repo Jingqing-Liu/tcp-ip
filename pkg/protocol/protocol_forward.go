@@ -10,6 +10,7 @@ import (
 
 func (ipStack *IPStack) forwardPacket(ipHeader *ipv4header.IPv4Header, packet []byte) error {
 	// Decrement TTL
+	// fmt.Println("Current TTL:", ipHeader.TTL)
 	ipHeader.TTL -= 1
 	if ipHeader.TTL <= 0 {
 		// Optionally send an ICMP Time Exceeded message
