@@ -163,24 +163,24 @@ Both programs initialize the `IPStack` with configurations parsed from `.lnx` fi
    - The `Packet` is then sent to the `packetChan` for further processing.
 
 2. **Packet Processing:**
-   - Packets are dequeued from `packetChan` by the `processPackets` goroutine.
+   - Packets are received from `packetChan` by the `processPackets` goroutine.
    - For each packet, the IP header is parsed to extract relevant information such as source IP, destination IP, protocol number, and TTL.
 
 3. **Destination Determination:**
    - The system checks if the destination IP address matches any of the host's own interfaces or is a broadcast address (`255.255.255.255`).
-   - If the packet is intended for the local host (`isForUs`), it is processed accordingly.
+   - If the packet is intended for the local host (`isLocal`), it is processed accordingly.
    - Otherwise, the packet is forwarded to the appropriate next hop.
 
 4. **Packet Handling:**
-   - For packets destined for the host, the system invokes the corresponding protocol handler using protocol number `0` (RIP using the protocol number `200`)
+   - For packets destined for the host, the system invokes the protocol handler with protocol number `0` (RIP using the protocol number `200`)
    - The handler can perform actions such as printing the payload or processing data as needed.
 
 5. **Packet Forwarding:**
    - Before forwarding, the packet's TTL is decremented. If TTL reaches zero, the packet is dropped to prevent infinite looping.
    - The IP header checksum is recalculated in every forwarding process.
-   - The routing table is used to determine the best route to the destination IP address.
+   - The routing table is used to determine the best route to the destination.
    - The appropriate next hop and interface are identified, and the packet is sent out through that interface.
 
 6. **Route Synchronization:**
-   - Routes can be added or removed dynamically based on RIP updates.
+   - Routes can be added or removed dynamically based on RIP periodic updates or triggered updates.
    - The routing table is synchronized with the IP stack's routing information to ensure consistency.
