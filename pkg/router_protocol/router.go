@@ -112,6 +112,7 @@ func (r *Router) ShowRoutes() {
 
 func (r *Router) AddRoute(prefix netip.Prefix, nextHop netip.Addr, cost uint32, ifaceName string) {
 	routeKey := prefix.String()
+	r.mu.Lock()
 	r.Routes[routeKey] = &RouteEntry{
 		Prefix:    prefix,
 		NextHop:   nextHop,
@@ -119,6 +120,7 @@ func (r *Router) AddRoute(prefix netip.Prefix, nextHop netip.Addr, cost uint32, 
 		Interface: ifaceName,
 		Timer:     &TimerEntry{}, // Initialize Timer
 	}
+	r.mu.Unlock()
 	// Synchronize updates to ipStack.routes
 	r.IpStack.AddRoute(protocol.Route{
 		Prefix:        prefix,
@@ -130,7 +132,9 @@ func (r *Router) AddRoute(prefix netip.Prefix, nextHop netip.Addr, cost uint32, 
 // Remove routes from the router's routing table and ipStack.routes
 func (r *Router) RemoveRoute(prefix netip.Prefix) {
 	routeKey := prefix.String()
+	r.mu.Lock()
 	delete(r.Routes, routeKey)
+	r.mu.Unlock()
 	// Remove routes from ipStack.routes
 	r.IpStack.RemoveRoute(prefix)
 }
