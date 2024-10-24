@@ -2,8 +2,8 @@ GOCMD := go
 GOBUILD := $(GOCMD) build
 GOCLEAN := $(GOCMD) clean
 GOTEST := $(GOCMD) test
-BINARY_NAME1 := ./bin/vhost
-BINARY_NAME2 := ./bin/vrouter
+BINARY_NAME1 := vhost
+BINARY_NAME2 := vrouter
 
 all: build
 

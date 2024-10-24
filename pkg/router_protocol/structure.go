@@ -4,7 +4,6 @@ import (
 	"ip-team-26-love-and-peace/pkg/lnxconfig"
 	"ip-team-26-love-and-peace/pkg/protocol"
 	"net/netip"
-	"sync"
 	"time"
 )
 
@@ -35,8 +34,6 @@ type Router struct {
 	Routes    map[string]*RouteEntry
 	Neighbors []RIPNeighbor
 	Rip       *RIPProtocol
-
-	mu sync.Mutex
 }
 
 // RIPMessage RIP message

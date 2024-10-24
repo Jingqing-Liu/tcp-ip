@@ -122,23 +122,19 @@ func (rip *RIPProtocol) updateRoutingTable(msg *RIPMessage) {
 		}
 
 		if !exists || newCost < existingEntry.Cost {
-			rip.router.mu.Lock()
 			// update route
 			rip.router.AddRoute(prefix, msg.From, newCost, "")
-			rip.router.mu.Unlock()
 			// reset route timer
 			rip.resetRouteTimer(key)
 			// trigger update
 			rip.triggeredUpdate()
 
 		} else if exists && existingEntry.NextHop == msg.From {
-			rip.router.mu.Lock()
 			if existingEntry.Cost != newCost {
 				existingEntry.Cost = newCost
 				// trigger update
 				rip.triggeredUpdate()
 			}
-			rip.router.mu.Unlock()
 			// reset route timer
 			rip.resetRouteTimer(key)
 		}
@@ -147,14 +143,17 @@ func (rip *RIPProtocol) updateRoutingTable(msg *RIPMessage) {
 
 // startGarbageCollection
 func (rip *RIPProtocol) startGarbageCollection(key string) {
-	rip.router.mu.Lock()
+	// rip.router.mu.Lock()
 	entry := rip.router.Routes[key]
-	rip.router.mu.Unlock()
+	// rip.router.mu.Unlock()
 	select {
 	case <-time.After(2 * rip.router.Cfg.RipTimeoutThreshold):
 		// delete route
 		rip.router.RemoveRoute(entry.Prefix)
-	case <-entry.Timer.GarbageChan:
+	case _, ok := <-entry.Timer.GarbageChan:
+		if !ok {
+			return
+		}
 		// reset route timer, stop
 	}
 }
@@ -172,6 +171,13 @@ func (rip *RIPProtocol) resetRouteTimer(key string) {
 	if entry.Timer.Timer != nil {
 		entry.Timer.Timer.Stop()
 	}
+
+	// close garbage collection channel *************************
+	if entry.Timer.GarbageChan != nil {
+		close(entry.Timer.GarbageChan)
+		entry.Timer.GarbageChan = nil
+	}
+
 	entry.Timer.Timer = time.AfterFunc(rip.router.Cfg.RipTimeoutThreshold, func() {
 		// router time out
 		rip.routeTimeout(key)
@@ -190,7 +196,10 @@ func (rip *RIPProtocol) routeTimeout(key string) {
 	rip.triggeredUpdate()
 	// start garbage collection timer
 	entry.Timer.GarbageChan = make(chan struct{})
-	go rip.startGarbageCollection(key)
+	if entry.Timer.GarbageChan == nil {
+		entry.Timer.GarbageChan = make(chan struct{})
+		go rip.startGarbageCollection(key)
+	}
 }
 
 // triggeredUpdate

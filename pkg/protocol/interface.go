@@ -128,5 +128,7 @@ func (ipStack *IPStack) SetInterfaceState(ifname string, state bool) error {
 
 // GetRoutes gets all routes.
 func (ipStack *IPStack) GetRoutes() []Route {
-	return ipStack.routes
+	routesCopy := make([]Route, len(ipStack.routes))
+	copy(routesCopy, ipStack.routes)
+	return routesCopy
 }
