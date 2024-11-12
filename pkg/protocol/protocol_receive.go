@@ -91,3 +91,25 @@ func HandleReceiveProtocol(header *IPHeader, payload []byte) {
 	fmt.Printf("Received test packet: Src: %s, Dst: %s, TTL: %d, Data: %s\n",
 		header.Header.Src.String(), header.Header.Dst.String(), header.Header.TTL, string(payload))
 }
+
+// TCP
+func (ipStack *IPStack) ReceivePacket(remoteAddr netip.Addr, protocolNumber uint8, data []byte) {
+	// Parse the IP header
+	var ipHeader ipv4header.IPv4Header
+	err := ipHeader.Parse(data)
+	if err != nil {
+		fmt.Printf("Error parsing IP header: %v\n", err)
+		return
+	}
+
+	// Get the payload
+	headerLen := ipHeader.Len
+	if len(data) < headerLen {
+		fmt.Printf("Received an IP packet with invalid header length\n")
+		return
+	}
+	payload := data[headerLen:]
+
+	// Process the packet
+	ipStack.processLocalPacket(&ipHeader, payload)
+}
