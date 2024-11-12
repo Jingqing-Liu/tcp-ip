@@ -6,6 +6,7 @@ import (
 	"ip-team-26-love-and-peace/pkg/lnxconfig"
 	"ip-team-26-love-and-peace/pkg/protocol"
 	"ip-team-26-love-and-peace/pkg/repl/host_repl"
+	"ip-team-26-love-and-peace/pkg/tcp"
 	"os"
 )
 
@@ -41,6 +42,19 @@ func main() {
 	ipStack.RegisterRecvHandler(0, protocol.HandleReceiveProtocol)
 	// fmt.Println("Protocol handlers registered successfully")
 
+	// Initialize TCPManager and TCPProtocol
+	tcpManager := tcp.NewTCPManager()
+	tcpProto := tcp.NewTCPProtocol(ipStack, tcpManager)
+
+	// Set the tcpProto reference in tcpManager
+	tcpManager.SetTCPProtocol(tcpProto)
+
+	// Register TCP handler in IP stack for protocol number of TCP
+	ipStack.RegisterRecvHandler(uint8(tcp.IpProtoTcp), func(ipHeader *protocol.IPHeader, payload []byte) {
+		// Call tcpProto's ReceiveIPPacket method
+		tcpProto.ReceiveIPPacket(ipHeader.Header, payload)
+	})
+
 	// Start command line interface (REPL)
-	host_repl.StartREPL(ipStack)
+	host_repl.StartREPL(ipStack, tcpManager, tcpProto)
 }
