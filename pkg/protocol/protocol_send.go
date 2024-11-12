@@ -42,12 +42,13 @@ func (ipStack *IPStack) SendIPPacket(dst netip.Addr, protocolNum uint8, data []b
 
 	// Combine the IP header and data
 	packet := append(ipHeader, data...)
-
+	// fmt.Printf("222IP Header Length: %d\n", len(ipHeader))
 	// Send the packet
 	err = iface.sendPacket(nextHop, packet)
 	if err != nil {
 		return err
 	}
+
 	return nil
 }
 
@@ -137,6 +138,10 @@ func buildIPHeader(srcIP, dstIP netip.Addr, protocolNum uint8, data []byte) ([]b
 	// Print debug information
 	// fmt.Printf("Constructed IP Header: %x\n", ipHeaderBytes)
 	// fmt.Printf("Calculated Checksum: 0x%x\n", checksum)
+
+	// fmt.Printf("IP Header TotalLen: %d\n", ipHeader.TotalLen)
+	// fmt.Printf("IP Header Length: %d\n", hdrLen)
+	// fmt.Printf("Data Length: %d\n", len(data))
 
 	return ipHeaderBytes, nil
 }
