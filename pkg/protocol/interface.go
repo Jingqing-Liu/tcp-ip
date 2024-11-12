@@ -3,9 +3,16 @@ package protocol
 import (
 	"fmt"
 	"ip-team-26-love-and-peace/pkg/lnxconfig"
+	"ip-team-26-love-and-peace/pkg/tcp"
 	"net"
 	"net/netip"
 )
+
+var _ tcp.IPHandler = (*IPStack)(nil)
+
+func (ipStack *IPStack) GetLocalIP() netip.Addr {
+	return ipStack.Interfaces[0].IPAddr
+}
 
 // Initialize initializes the IP protocol stack.
 func Initialize(cfg *lnxconfig.IPConfig) (*IPStack, error) {
