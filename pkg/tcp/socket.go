@@ -21,7 +21,12 @@ const (
 	StateSynReceived SocketState = "SYN_RECEIVED"
 	StateEstablished SocketState = "ESTABLISHED"
 
-	StateFinWait1 SocketState = "FIN_WAIT_1"
+	StateFinWait1  SocketState = "FIN_WAIT_1"
+	StateFinWait2  SocketState = "FIN_WAIT_2"
+	StateClosing   SocketState = "CLOSING"
+	StateTimeWait  SocketState = "TIME_WAIT"
+	StateCloseWait SocketState = "CLOSE_WAIT"
+	StateLastAck   SocketState = "LAST_ACK"
 )
 
 // TCPSocket represents a TCP socket
@@ -45,6 +50,7 @@ type TCPSocket struct {
 	sendChan       chan bool       // Channel to signal the send thread
 	acceptChan     chan *TCPSocket // Channel to signal a new connection
 	dataAvailable  chan struct{}
+	spaceAvailable chan struct{}
 }
 
 // TCPManager manages all TCP sockets
@@ -86,46 +92,6 @@ func (conn *VTCPConn) RemoteAddr() netip.AddrPort {
 
 func (conn *VTCPConn) State() SocketState {
 	return conn.socket.State
-}
-
-// SendThread is a goroutine that waits for data to be sent
-func (socket *TCPSocket) SendThread() {
-	for {
-		<-socket.sendChan // Wait for a signal to send data
-		for {
-			socket.mu.Lock()
-			if len(socket.SendBuffer) == 0 || socket.State != StateEstablished {
-				socket.mu.Unlock()
-				break
-			}
-
-			// Calculate how much data we can send based on the send window
-			availableWindow := int32(socket.SendWindowSize) - int32(socket.NextSeqNum-socket.Unacknowledged)
-			if availableWindow <= 0 {
-				// No window available, wait for ACKs
-				socket.mu.Unlock()
-				break
-			}
-
-			// Determine the amount of data to send
-			maxSegmentSize := min(int(availableWindow), 1024) // Assuming 1024 bytes as MSS
-			dataLen := min(len(socket.SendBuffer), maxSegmentSize)
-			payload := socket.SendBuffer[:dataLen]
-
-			// Send data packet
-			err := socket.tcpProto.sendTCPPacket(socket, header.TCPFlagAck, payload)
-			if err != nil {
-				fmt.Printf("Error sending data: %v\n", err)
-				socket.mu.Unlock()
-				break
-			}
-
-			// Remove sent data from SendBuffer
-			socket.SendBuffer = socket.SendBuffer[dataLen:]
-			fmt.Printf("Sending data: %s\n", string(payload))
-			socket.mu.Unlock()
-		}
-	}
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -253,6 +219,7 @@ If the destination fails to respond to your initial connection attempt,
 	To implement this, you may use a constant multi-second timeout,
 	e.g. 3 seconds. Alternatively, you can start off at 2 seconds, and double the time with each SYN you retransmit.
 */
+
 func (tm *TCPManager) allocatePort() (uint16, error) {
 	tm.mu.Lock()
 	defer tm.mu.Unlock()
@@ -334,6 +301,7 @@ func (tm *TCPManager) CreateConnectionSocket(localIP netip.Addr, localPort uint1
 		NextSeqNum:     initialSeqNum,
 		Unacknowledged: initialSeqNum,
 		AckNum:         0, // Will be set upon receiving data
+		spaceAvailable: make(chan struct{}, 1),
 	}
 	socket.NextSeqNum = rand.Uint32()
 	socket.Unacknowledged = socket.NextSeqNum
@@ -346,6 +314,54 @@ func (tm *TCPManager) CreateConnectionSocket(localIP netip.Addr, localPort uint1
 	go socket.SendThread()
 
 	return socket.ID
+}
+
+// SendThread is a goroutine that waits for data to be sent
+func (socket *TCPSocket) SendThread() {
+	for {
+		<-socket.sendChan // Wait for a signal to send data
+		for {
+			socket.mu.Lock()
+			if len(socket.SendBuffer) == 0 || socket.State != StateEstablished {
+				socket.mu.Unlock()
+				break
+			}
+
+			// Calculate how much data we can send based on the send window
+			availableWindow := int32(socket.SendWindowSize) - int32(socket.NextSeqNum-socket.Unacknowledged)
+			if availableWindow <= 0 {
+				// No window available, wait for ACKs
+				socket.mu.Unlock()
+				break
+			}
+
+			// Determine the amount of data to send
+			maxSegmentSize := min(int(availableWindow), 1024) // Assuming 1024 bytes as MSS
+			dataLen := min(len(socket.SendBuffer), maxSegmentSize)
+			payload := socket.SendBuffer[:dataLen]
+
+			// Send data packet
+			err := socket.tcpProto.sendTCPPacket(socket, header.TCPFlagAck, payload)
+			if err != nil {
+				fmt.Printf("Error sending data: %v\n", err)
+				socket.mu.Unlock()
+				break
+			}
+
+			// Remove sent data from SendBuffer
+			socket.SendBuffer = socket.SendBuffer[dataLen:]
+			fmt.Printf("Sending data: %s\n", string(payload))
+			socket.mu.Unlock()
+
+			if len(socket.SendBuffer) < MaxSendBufferSize {
+				select {
+				case socket.spaceAvailable <- struct{}{}:
+				default:
+					// Do nothing if the channel is already full
+				}
+			}
+		}
+	}
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -403,6 +419,8 @@ This method MUST block until all bytes are in the send buffer. If the send buffe
 
 On success, returns the number of bytes written to the connection. On failure, should return a non-nil error if the connection is closed or on other failures.
 */
+const MaxSendBufferSize = 65535 // or any appropriate size
+
 func min(a, b int) int {
 	if a < b {
 		return a
@@ -411,24 +429,43 @@ func min(a, b int) int {
 }
 
 func (conn *VTCPConn) VWrite(data []byte) (int, error) {
-	conn.socket.mu.Lock()
-	defer conn.socket.mu.Unlock()
+	totalWritten := 0
+	dataLen := len(data)
 
-	if conn.socket.State != StateEstablished {
-		return 0, fmt.Errorf("connection is not in an established state")
+	for totalWritten < dataLen {
+		conn.socket.mu.Lock()
+
+		if conn.socket.State != StateEstablished {
+			conn.socket.mu.Unlock()
+			return totalWritten, fmt.Errorf("connection is not in an established state")
+		}
+
+		availableSpace := MaxSendBufferSize - len(conn.socket.SendBuffer)
+		if availableSpace == 0 {
+			// Buffer is full, wait for space
+			conn.socket.mu.Unlock()
+			// Wait for space to become available
+			// You can use a condition variable or channel to wait
+			<-conn.socket.spaceAvailable
+			continue
+		}
+
+		// Calculate how much data we can write
+		writeLen := min(dataLen-totalWritten, availableSpace)
+		conn.socket.SendBuffer = append(conn.socket.SendBuffer, data[totalWritten:totalWritten+writeLen]...)
+		totalWritten += writeLen
+
+		// Signal SendThread to send data
+		select {
+		case conn.socket.sendChan <- true:
+		default:
+			// Do nothing if the channel is already full
+		}
+
+		conn.socket.mu.Unlock()
 	}
 
-	// Append data to SendBuffer
-	conn.socket.SendBuffer = append(conn.socket.SendBuffer, data...)
-
-	// Signal SendThread to send data
-	select {
-	case conn.socket.sendChan <- true:
-	default:
-		// Do nothing if the channel is already full
-	}
-
-	return len(data), nil
+	return totalWritten, nil
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
