@@ -34,7 +34,6 @@ type TCPSocket struct {
 	RemoteIP       netip.Addr
 	RemotePort     uint16
 	State          SocketState
-	SeqNum         uint32
 	AckNum         uint32
 	SendBuffer     []byte // Buffer for data to be sent
 	ReceiveBuffer  []byte // Buffer for data received
@@ -45,7 +44,7 @@ type TCPSocket struct {
 	mu             sync.Mutex
 	sendChan       chan bool       // Channel to signal the send thread
 	acceptChan     chan *TCPSocket // Channel to signal a new connection
-
+	dataAvailable  chan struct{}
 }
 
 // TCPManager manages all TCP sockets
@@ -93,13 +92,39 @@ func (conn *VTCPConn) State() SocketState {
 func (socket *TCPSocket) SendThread() {
 	for {
 		<-socket.sendChan // Wait for a signal to send data
-		socket.mu.Lock()
-		if len(socket.SendBuffer) > 0 {
-			fmt.Printf("Sending %d bytes", len(socket.SendBuffer))
-			// Send logic goes here (this example just clears the buffer)
-			socket.SendBuffer = []byte{}
+		for {
+			socket.mu.Lock()
+			if len(socket.SendBuffer) == 0 || socket.State != StateEstablished {
+				socket.mu.Unlock()
+				break
+			}
+
+			// Calculate how much data we can send based on the send window
+			availableWindow := int32(socket.SendWindowSize) - int32(socket.NextSeqNum-socket.Unacknowledged)
+			if availableWindow <= 0 {
+				// No window available, wait for ACKs
+				socket.mu.Unlock()
+				break
+			}
+
+			// Determine the amount of data to send
+			maxSegmentSize := min(int(availableWindow), 1024) // Assuming 1024 bytes as MSS
+			dataLen := min(len(socket.SendBuffer), maxSegmentSize)
+			payload := socket.SendBuffer[:dataLen]
+
+			// Send data packet
+			err := socket.tcpProto.sendTCPPacket(socket, header.TCPFlagAck, payload)
+			if err != nil {
+				fmt.Printf("Error sending data: %v\n", err)
+				socket.mu.Unlock()
+				break
+			}
+
+			// Remove sent data from SendBuffer
+			socket.SendBuffer = socket.SendBuffer[dataLen:]
+			fmt.Printf("Sending data: %s\n", string(payload))
+			socket.mu.Unlock()
 		}
-		socket.mu.Unlock()
 	}
 }
 
@@ -132,12 +157,13 @@ func (tm *TCPManager) CreateListenSocket(localIP netip.Addr, localPort uint16) i
 	tm.mu.Lock()
 	defer tm.mu.Unlock()
 	socket := &TCPSocket{
-		ID:         tm.nextID,
-		LocalIP:    localIP,
-		LocalPort:  localPort,
-		State:      StateListen,
-		sendChan:   make(chan bool, 1),
-		acceptChan: make(chan *TCPSocket, 1), // Initialize acceptChan
+		ID:            tm.nextID,
+		LocalIP:       localIP,
+		LocalPort:     localPort,
+		State:         StateListen,
+		sendChan:      make(chan bool, 1),
+		acceptChan:    make(chan *TCPSocket, 1), // Initialize acceptChan
+		dataAvailable: make(chan struct{}, 1),
 	}
 	socket.manager = tm
 	tm.sockets[tm.nextID] = socket
@@ -253,7 +279,6 @@ func (tcpProto *TCPProtocol) VConnect(remoteIP netip.Addr, remotePort uint16) (*
 	socketID := tcpProto.manager.CreateConnectionSocket(localIP, localPort, remoteIP, remotePort, StateSynSent, tcpProto)
 
 	socket := tcpProto.manager.sockets[socketID]
-	socket.SeqNum = rand.Uint32() // Initialize sequence number
 
 	// Send SYN
 	err = tcpProto.sendTCPPacket(socket, header.TCPFlagSyn, nil)
@@ -291,23 +316,35 @@ func (tm *TCPManager) CreateConnectionSocket(localIP netip.Addr, localPort uint1
 	remoteIP netip.Addr, remotePort uint16, initialState SocketState, tcpProto *TCPProtocol) int {
 	tm.mu.Lock()
 	defer tm.mu.Unlock()
+	initialSeqNum := rand.Uint32()
 	socket := &TCPSocket{
-		ID:            tm.nextID,
-		LocalIP:       localIP,
-		LocalPort:     localPort,
-		RemoteIP:      remoteIP,
-		RemotePort:    remotePort,
-		State:         initialState,
-		SeqNum:        0, // Initialize sequence number
-		SendBuffer:    make([]byte, 0),
-		ReceiveBuffer: make([]byte, 0),
-		sendChan:      make(chan bool, 1),
-		tcpProto:      tcpProto,
+		ID:             tm.nextID,
+		LocalIP:        localIP,
+		LocalPort:      localPort,
+		RemoteIP:       remoteIP,
+		RemotePort:     remotePort,
+		State:          initialState,
+		SendBuffer:     make([]byte, 0),
+		ReceiveBuffer:  make([]byte, 0),
+		sendChan:       make(chan bool, 1),
+		dataAvailable:  make(chan struct{}, 1),
+		tcpProto:       tcpProto,
+		RecvWindowSize: 65535, // Initialize receive window size
+		SendWindowSize: 65535, // Initialize send window size to maximum
+		NextSeqNum:     initialSeqNum,
+		Unacknowledged: initialSeqNum,
+		AckNum:         0, // Will be set upon receiving data
 	}
+	socket.NextSeqNum = rand.Uint32()
+	socket.Unacknowledged = socket.NextSeqNum
+
 	socket.manager = tm
 	tm.sockets[tm.nextID] = socket
 	tm.portInUse[localPort] = true
 	tm.nextID++
+
+	go socket.SendThread()
+
 	return socket.ID
 }
 
@@ -331,20 +368,27 @@ func (conn *VTCPConn) VRead(buf []byte) (int, error) {
 
 	for {
 		if len(conn.socket.ReceiveBuffer) > 0 {
+			fmt.Printf("VRead: Data available in ReceiveBuffer: %s\n", string(conn.socket.ReceiveBuffer))
 			break
 		}
 		if conn.socket.State == StateClosed {
+			fmt.Printf("VRead: Data cloase: %s\n", string(conn.socket.ReceiveBuffer))
 			return 0, io.EOF
 		}
+		fmt.Println("VRead waiting for data...")
+
 		// Wait for data
 		conn.socket.mu.Unlock()
-		time.Sleep(100 * time.Millisecond)
+		// Data is available, re-acquire the lock and continue
+		<-conn.socket.dataAvailable // Wait for data
+
 		conn.socket.mu.Lock()
+		fmt.Println("VRead received data signal.")
 	}
 
 	n := copy(buf, conn.socket.ReceiveBuffer)
 	conn.socket.ReceiveBuffer = conn.socket.ReceiveBuffer[n:]
-
+	fmt.Printf("VRead: Read %d bytes: %s\n", n, string(buf[:n]))
 	return n, nil
 }
 
@@ -374,22 +418,17 @@ func (conn *VTCPConn) VWrite(data []byte) (int, error) {
 		return 0, fmt.Errorf("connection is not in an established state")
 	}
 
-	bytesWritten := 0
-	maxSegmentSize := 1024
-	for bytesWritten < len(data) {
-		bytesToSend := min(len(data)-bytesWritten, maxSegmentSize)
-		payload := data[bytesWritten : bytesWritten+bytesToSend]
+	// Append data to SendBuffer
+	conn.socket.SendBuffer = append(conn.socket.SendBuffer, data...)
 
-		// Send data packet using conn.socket.tcpProto
-		err := conn.socket.tcpProto.sendTCPPacket(conn.socket, header.TCPFlagAck, payload)
-		if err != nil {
-			return bytesWritten, err
-		}
-
-		bytesWritten += bytesToSend
+	// Signal SendThread to send data
+	select {
+	case conn.socket.sendChan <- true:
+	default:
+		// Do nothing if the channel is already full
 	}
 
-	return bytesWritten, nil
+	return len(data), nil
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------

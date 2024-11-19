@@ -6,17 +6,16 @@ import (
 	"github.com/google/netstack/tcpip/header"
 )
 
-// sendTCPPacket constructs and sends a TCP packet
 func (tcpProto *TCPProtocol) sendTCPPacket(socket *TCPSocket, flags uint8, payload []byte) error {
 	// Build TCP header
 	tcpHdr := header.TCPFields{
 		SrcPort:       socket.LocalPort,
 		DstPort:       socket.RemotePort,
-		SeqNum:        socket.SeqNum,
+		SeqNum:        socket.NextSeqNum,
 		AckNum:        socket.AckNum,
 		DataOffset:    TcpHeaderLen,
 		Flags:         flags,
-		WindowSize:    65535,
+		WindowSize:    socket.RecvWindowSize,
 		Checksum:      0, // Will be set during checksum calculation
 		UrgentPointer: 0,
 	}
@@ -24,11 +23,9 @@ func (tcpProto *TCPProtocol) sendTCPPacket(socket *TCPSocket, flags uint8, paylo
 	// Compute checksum
 	tcpHdr.Checksum = ComputeTCPChecksum(&tcpHdr, socket.LocalIP, socket.RemoteIP, payload)
 
-	// Serialize TCP header
+	// Serialize TCP header and payload
 	tcpHeaderBytes := make(header.TCP, TcpHeaderLen)
 	tcpHeaderBytes.Encode(&tcpHdr)
-	// tcpHeaderBytes[12] = (tcpHdr.DataOffset << 4) | (tcpHeaderBytes[12] & 0x0F)
-	// Combine TCP header and payload
 	tcpPacket := append(tcpHeaderBytes, payload...)
 
 	// Send TCP packet via ipHandler
@@ -38,22 +35,15 @@ func (tcpProto *TCPProtocol) sendTCPPacket(socket *TCPSocket, flags uint8, paylo
 		return err
 	}
 
-	if len(payload) > 0 || flags&(header.TCPFlagSyn|header.TCPFlagFin) != 0 {
-		socket.SeqNum += uint32(len(payload))
-		if flags&header.TCPFlagSyn != 0 || flags&header.TCPFlagFin != 0 {
-			socket.SeqNum++ // SYN 和 FIN 消耗一个序列号
-		}
-	}
-	// } else {
-	// 	fmt.Printf("Successfully sent TCP packet: SeqNum=%d, AckNum=%d, Flags=%s\n", tcpHdr.SeqNum, tcpHdr.AckNum, TCPFlagsAsString(tcpHdr.Flags))
-	// }
-	// fmt.Printf("TcpHeaderLen: %d\n", TcpHeaderLen)
-	// fmt.Printf("DataOffset: %d\n", tcpHdr.DataOffset)
-	// fmt.Printf("TCP Header Bytes: % x\n", tcpHeaderBytes)
+	fmt.Printf("sendTCPPacket: Sending packet with SeqNum=%d, AckNum=%d, Flags=%s, Payload=%s\n",
+		tcpHdr.SeqNum, tcpHdr.AckNum, TCPFlagsAsString(tcpHdr.Flags), string(payload))
 
-	// dataOffsetByte := tcpHeaderBytes[12]
-	// dataOffsetValue := dataOffsetByte >> 4
-	// fmt.Printf("Encoded DataOffset Value: %d\n", dataOffsetValue)
-	// fmt.Printf("DataOffset: %d\n", tcpHdr.DataOffset)
+	// After sending, update NextSeqNum
+	increment := uint32(len(payload))
+	if flags&header.TCPFlagSyn != 0 || flags&header.TCPFlagFin != 0 {
+		increment++
+	}
+	socket.NextSeqNum += increment
+
 	return nil
 }
