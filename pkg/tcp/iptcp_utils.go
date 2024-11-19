@@ -22,6 +22,10 @@ const (
 // that you may like better--this example is most similar to our other class
 // examples.  Your mileage may vary!
 func ParseTCPHeader(b []byte) header.TCPFields {
+	// Return an empty TCPFields if the slice is too short
+	if len(b) < TcpHeaderLen {
+		return header.TCPFields{}
+	}
 	td := header.TCP(b)
 	return header.TCPFields{
 		SrcPort:    td.SourcePort(),
@@ -44,8 +48,7 @@ func ParseTCPHeader(b []byte) header.TCPFields {
 //
 // For more details, see the "Checksum" component of RFC9293 Section 3.1,
 // https://www.rfc-editor.org/rfc/rfc9293.txt
-func ComputeTCPChecksum(tcpHdr *header.TCPFields,
-	sourceIP netip.Addr, destIP netip.Addr, payload []byte) uint16 {
+func ComputeTCPChecksum(tcpHdr *header.TCPFields, sourceIP netip.Addr, destIP netip.Addr, payload []byte) uint16 {
 
 	// Fill in the pseudo header
 	pseudoHeaderBytes := make([]byte, TcpPseudoHeaderLen)
