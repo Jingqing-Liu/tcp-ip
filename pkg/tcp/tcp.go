@@ -112,6 +112,7 @@ func (tcpProto *TCPProtocol) HandleTCPPacket(ipHeader ipv4header.IPv4Header, tcp
 		if len(tcpPayload) > 0 {
 			// Append data to receive buffer
 			socket.ReceiveBuffer = append(socket.ReceiveBuffer, tcpPayload...)
+			// socket.RecvWindowSize -= uint16(len(tcpPayload))
 			fmt.Printf("HandleTCPPacket: Appended data to ReceiveBuffer, current buffer: %s\n", string(socket.ReceiveBuffer))
 
 			// Signal data availability

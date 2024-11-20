@@ -51,6 +51,8 @@ type TCPSocket struct {
 	acceptChan     chan *TCPSocket // Channel to signal a new connection
 	dataAvailable  chan struct{}
 	spaceAvailable chan struct{}
+	// zeroWindow           bool
+	// zeroWindowProbeTimer *time.Timer
 }
 
 // TCPManager manages all TCP sockets
@@ -402,6 +404,8 @@ func (conn *VTCPConn) VRead(buf []byte) (int, error) {
 
 	n := copy(buf, conn.socket.ReceiveBuffer)
 	conn.socket.ReceiveBuffer = conn.socket.ReceiveBuffer[n:]
+	conn.socket.RecvWindowSize += uint16(n) // 更新接收窗口大小
+
 	return n, nil
 }
 
