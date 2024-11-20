@@ -316,10 +316,10 @@ func (tm *TCPManager) CreateConnectionSocket(localIP netip.Addr, localPort uint1
 	return socket.ID
 }
 
-// SendThread is a goroutine that waits for data to be sent
 func (socket *TCPSocket) SendThread() {
 	for {
-		<-socket.sendChan // Wait for a signal to send data
+		<-socket.sendChan // 等待发送信号
+
 		for {
 			socket.mu.Lock()
 			if len(socket.SendBuffer) == 0 || socket.State != StateEstablished {
@@ -327,20 +327,20 @@ func (socket *TCPSocket) SendThread() {
 				break
 			}
 
-			// Calculate how much data we can send based on the send window
+			// 计算可发送的数据量
 			availableWindow := int32(socket.SendWindowSize) - int32(socket.NextSeqNum-socket.Unacknowledged)
 			if availableWindow <= 0 {
-				// No window available, wait for ACKs
+				// 没有可用的窗口，等待 ACK
 				socket.mu.Unlock()
 				break
 			}
 
-			// Determine the amount of data to send
-			maxSegmentSize := min(int(availableWindow), 1024) // Assuming 1024 bytes as MSS
+			// 发送数据
+			maxSegmentSize := min(int(availableWindow), 1024) // 假设 MSS 为 1024 字节
 			dataLen := min(len(socket.SendBuffer), maxSegmentSize)
 			payload := socket.SendBuffer[:dataLen]
 
-			// Send data packet
+			// 发送数据包
 			err := socket.tcpProto.sendTCPPacket(socket, header.TCPFlagAck, payload)
 			if err != nil {
 				fmt.Printf("Error sending data: %v\n", err)
@@ -348,18 +348,16 @@ func (socket *TCPSocket) SendThread() {
 				break
 			}
 
-			// Remove sent data from SendBuffer
+			// 从发送缓冲区中移除已发送的数据
 			socket.SendBuffer = socket.SendBuffer[dataLen:]
 			fmt.Printf("Sending data: %s\n", string(payload))
-			socket.mu.Unlock()
 
-			if len(socket.SendBuffer) < MaxSendBufferSize {
-				select {
-				case socket.spaceAvailable <- struct{}{}:
-				default:
-					// Do nothing if the channel is already full
-				}
+			// 通知可能等待空间的写入操作
+			if len(socket.spaceAvailable) == 0 {
+				socket.spaceAvailable <- struct{}{}
 			}
+
+			socket.mu.Unlock()
 		}
 	}
 }
@@ -384,27 +382,26 @@ func (conn *VTCPConn) VRead(buf []byte) (int, error) {
 
 	for {
 		if len(conn.socket.ReceiveBuffer) > 0 {
-			fmt.Printf("VRead: Data available in ReceiveBuffer: %s\n", string(conn.socket.ReceiveBuffer))
 			break
 		}
 		if conn.socket.State == StateClosed {
-			fmt.Printf("VRead: Data cloase: %s\n", string(conn.socket.ReceiveBuffer))
 			return 0, io.EOF
 		}
-		fmt.Println("VRead waiting for data...")
-
-		// Wait for data
+		if conn.socket.State == StateCloseWait {
+			// 连接已收到 FIN，但可能还有数据未读取
+			if len(conn.socket.ReceiveBuffer) == 0 {
+				return 0, io.EOF
+			}
+			break
+		}
+		// 等待数据
 		conn.socket.mu.Unlock()
-		// Data is available, re-acquire the lock and continue
-		<-conn.socket.dataAvailable // Wait for data
-
+		<-conn.socket.dataAvailable
 		conn.socket.mu.Lock()
-		fmt.Println("VRead received data signal.")
 	}
 
 	n := copy(buf, conn.socket.ReceiveBuffer)
 	conn.socket.ReceiveBuffer = conn.socket.ReceiveBuffer[n:]
-	fmt.Printf("VRead: Read %d bytes: %s\n", n, string(buf[:n]))
 	return n, nil
 }
 
@@ -442,24 +439,20 @@ func (conn *VTCPConn) VWrite(data []byte) (int, error) {
 
 		availableSpace := MaxSendBufferSize - len(conn.socket.SendBuffer)
 		if availableSpace == 0 {
-			// Buffer is full, wait for space
+			// 发送缓冲区已满，等待空间
 			conn.socket.mu.Unlock()
-			// Wait for space to become available
-			// You can use a condition variable or channel to wait
 			<-conn.socket.spaceAvailable
 			continue
 		}
 
-		// Calculate how much data we can write
+		// 计算可以写入的数据量
 		writeLen := min(dataLen-totalWritten, availableSpace)
 		conn.socket.SendBuffer = append(conn.socket.SendBuffer, data[totalWritten:totalWritten+writeLen]...)
 		totalWritten += writeLen
 
-		// Signal SendThread to send data
-		select {
-		case conn.socket.sendChan <- true:
-		default:
-			// Do nothing if the channel is already full
+		// 通知发送线程有数据要发送
+		if len(conn.socket.sendChan) == 0 {
+			conn.socket.sendChan <- true
 		}
 
 		conn.socket.mu.Unlock()
@@ -485,12 +478,19 @@ func (conn *VTCPConn) VClose() error {
 	defer conn.socket.mu.Unlock()
 
 	if conn.socket.State == StateEstablished {
-		conn.socket.State = StateFinWait1
-		// Send FIN
-		err := conn.socket.tcpProto.sendTCPPacket(conn.socket, header.TCPFlagFin|header.TCPFlagAck, nil)
+		// 等待所有数据被确认
+		for conn.socket.Unacknowledged != conn.socket.NextSeqNum {
+			conn.socket.mu.Unlock()
+			time.Sleep(100 * time.Millisecond) // 等待一段时间
+			conn.socket.mu.Lock()
+		}
+
+		// 发送 FIN，进入 FIN_WAIT_1 状态
+		err := conn.socket.tcpProto.sendTCPPacket(conn.socket, header.TCPFlagFin, nil)
 		if err != nil {
 			return err
 		}
+		conn.socket.State = StateFinWait1
 	} else {
 		return fmt.Errorf("socket is not in a state that can be closed")
 	}
