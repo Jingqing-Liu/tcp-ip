@@ -3,6 +3,7 @@ package tcp
 import (
 	"fmt"
 	"net/netip"
+	"time"
 
 	ipv4header "github.com/brown-csci1680/iptcp-headers"
 	"github.com/google/netstack/tcpip/header"
@@ -130,34 +131,86 @@ func (tcpProto *TCPProtocol) HandleTCPPacket(ipHeader ipv4header.IPv4Header, tcp
 		}
 		// Handle FIN
 		if tcpHeader.Flags&header.TCPFlagFin != 0 {
-			socket.State = StateClosed
+			socket.State = StateCloseWait
 			socket.AckNum = tcpHeader.SeqNum + 1
 			err := tcpProto.sendTCPPacket(socket, header.TCPFlagAck, nil)
 			if err != nil {
 				fmt.Printf("Failed to send ACK for FIN: %v\n", err)
 			}
-			fmt.Printf("Connection closed on socket %d\n", socket.ID)
+			fmt.Printf("Received FIN, transitioning to CLOSE_WAIT on socket %d\n", socket.ID)
 		}
 
 		// Handle ACKs
 		if tcpHeader.Flags&header.TCPFlagAck != 0 {
 			if tcpHeader.AckNum > socket.Unacknowledged {
 				socket.Unacknowledged = tcpHeader.AckNum
-				// Update SendWindowSize based on the receiver's advertised window
+				// 更新发送窗口大小
 				socket.SendWindowSize = tcpHeader.WindowSize
 
-				// If there's more data to send, signal SendThread
-				socket.mu.Unlock()
-				select {
-				case socket.sendChan <- true:
-				default:
-					// Do nothing if the channel is already full
+				// 通知发送线程可能可以发送更多数据
+				if len(socket.sendChan) == 0 {
+					socket.sendChan <- true
 				}
-				socket.mu.Lock()
 			}
 		}
+
 		fmt.Printf("HandleTCPPacket: Received packet with SeqNum=%d, AckNum=%d, Flags=%s, Payload=%s\n",
 			tcpHeader.SeqNum, tcpHeader.AckNum, TCPFlagsAsString(tcpHeader.Flags), string(tcpPayload))
+	case StateFinWait1:
+		if tcpHeader.Flags&header.TCPFlagAck != 0 {
+			// 收到对 FIN 的 ACK，进入 FIN_WAIT_2 状态
+			socket.State = StateFinWait2
+			fmt.Printf("Transition to FIN_WAIT_2 on socket %d\n", socket.ID)
+		}
+		if tcpHeader.Flags&header.TCPFlagFin != 0 {
+			// 收到对方的 FIN，发送 ACK，进入 TIME_WAIT 状态
+			socket.AckNum = tcpHeader.SeqNum + 1
+			err := tcpProto.sendTCPPacket(socket, header.TCPFlagAck, nil)
+			if err != nil {
+				fmt.Printf("Failed to send ACK for FIN: %v\n", err)
+			}
+			socket.State = StateTimeWait
+			fmt.Printf("Transition to TIME_WAIT on socket %d\n", socket.ID)
+			// 开始 TIME_WAIT 计时器，超时后关闭连接
+			go func() {
+				time.Sleep(2 * 60) // MSL 为最大报文段生存时间，通常为 30 秒或 60 秒
+				socket.mu.Lock()
+				socket.State = StateClosed
+				socket.mu.Unlock()
+				tcpProto.manager.RemoveSocket(socket.ID)
+				fmt.Printf("Socket %d closed after TIME_WAIT\n", socket.ID)
+			}()
+		}
+	case StateFinWait2:
+		if tcpHeader.Flags&header.TCPFlagFin != 0 {
+			// 收到对方的 FIN，发送 ACK，进入 TIME_WAIT 状态
+			socket.AckNum = tcpHeader.SeqNum + 1
+			err := tcpProto.sendTCPPacket(socket, header.TCPFlagAck, nil)
+			if err != nil {
+				fmt.Printf("Failed to send ACK for FIN: %v\n", err)
+			}
+			socket.State = StateTimeWait
+			fmt.Printf("Transition to TIME_WAIT on socket %d\n", socket.ID)
+			// 开始 TIME_WAIT 计时器
+			go func() {
+				time.Sleep(2 * 60)
+				socket.mu.Lock()
+				socket.State = StateClosed
+				socket.mu.Unlock()
+				tcpProto.manager.RemoveSocket(socket.ID)
+				fmt.Printf("Socket %d closed after TIME_WAIT\n", socket.ID)
+			}()
+		}
+	case StateCloseWait:
+		// 应等待应用程序调用 VClose，发送 FIN，进入 LAST_ACK 状态
+		fmt.Printf("In CLOSE_WAIT state on socket %d\n", socket.ID)
+	case StateLastAck:
+		if tcpHeader.Flags&header.TCPFlagAck != 0 && tcpHeader.AckNum == socket.NextSeqNum {
+			// 收到对 FIN 的 ACK，关闭连接
+			socket.State = StateClosed
+			tcpProto.manager.RemoveSocket(socket.ID)
+			fmt.Printf("Connection closed on socket %d\n", socket.ID)
+		}
 	default:
 		fmt.Printf("Unhandled state %s on socket %d\n", socket.State, socket.ID)
 	}
