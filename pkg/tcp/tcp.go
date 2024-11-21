@@ -112,7 +112,7 @@ func (tcpProto *TCPProtocol) HandleTCPPacket(ipHeader ipv4header.IPv4Header, tcp
 		if len(tcpPayload) > 0 {
 			// Append data to receive buffer
 			socket.ReceiveBuffer = append(socket.ReceiveBuffer, tcpPayload...)
-			// socket.RecvWindowSize -= uint16(len(tcpPayload))
+			socket.RecvWindowSize -= uint16(len(tcpPayload))
 			fmt.Printf("HandleTCPPacket: Appended data to ReceiveBuffer, current buffer: %s\n", string(socket.ReceiveBuffer))
 
 			// Signal data availability
@@ -147,6 +147,13 @@ func (tcpProto *TCPProtocol) HandleTCPPacket(ipHeader ipv4header.IPv4Header, tcp
 				socket.Unacknowledged = tcpHeader.AckNum
 				// 更新发送窗口大小
 				socket.SendWindowSize = tcpHeader.WindowSize
+
+				// 如果发送窗口大小非零，停止零窗口探测
+				if socket.SendWindowSize > 0 && socket.zeroWindowProbing {
+					close(socket.zeroWindowProbeDone)
+					socket.zeroWindowProbeTicker.Stop()
+					socket.zeroWindowProbing = false
+				}
 
 				// 通知发送线程可能可以发送更多数据
 				if len(socket.sendChan) == 0 {

@@ -31,28 +31,29 @@ const (
 
 // TCPSocket represents a TCP socket
 type TCPSocket struct {
-	manager        *TCPManager // Reference to the socket manager
-	tcpProto       *TCPProtocol
-	ID             int
-	LocalIP        netip.Addr
-	LocalPort      uint16
-	RemoteIP       netip.Addr
-	RemotePort     uint16
-	State          SocketState
-	AckNum         uint32
-	SendBuffer     []byte // Buffer for data to be sent
-	ReceiveBuffer  []byte // Buffer for data received
-	SendWindowSize uint16 // Size of the send window
-	RecvWindowSize uint16 // Size of the receive window
-	NextSeqNum     uint32 // Next sequence number for sending data
-	Unacknowledged uint32 // Oldest unacknowledged sequence number
-	mu             sync.Mutex
-	sendChan       chan bool       // Channel to signal the send thread
-	acceptChan     chan *TCPSocket // Channel to signal a new connection
-	dataAvailable  chan struct{}
-	spaceAvailable chan struct{}
-	// zeroWindow           bool
-	// zeroWindowProbeTimer *time.Timer
+	manager               *TCPManager // Reference to the socket manager
+	tcpProto              *TCPProtocol
+	ID                    int
+	LocalIP               netip.Addr
+	LocalPort             uint16
+	RemoteIP              netip.Addr
+	RemotePort            uint16
+	State                 SocketState
+	AckNum                uint32
+	SendBuffer            []byte // Buffer for data to be sent
+	ReceiveBuffer         []byte // Buffer for data received
+	SendWindowSize        uint16 // Size of the send window
+	RecvWindowSize        uint16 // Size of the receive window
+	NextSeqNum            uint32 // Next sequence number for sending data
+	Unacknowledged        uint32 // Oldest unacknowledged sequence number
+	mu                    sync.Mutex
+	sendChan              chan bool       // Channel to signal the send thread
+	acceptChan            chan *TCPSocket // Channel to signal a new connection
+	dataAvailable         chan struct{}
+	spaceAvailable        chan struct{}
+	zeroWindowProbing     bool
+	zeroWindowProbeTicker *time.Ticker
+	zeroWindowProbeDone   chan struct{}
 }
 
 // TCPManager manages all TCP sockets
@@ -332,34 +333,71 @@ func (socket *TCPSocket) SendThread() {
 			// 计算可发送的数据量
 			availableWindow := int32(socket.SendWindowSize) - int32(socket.NextSeqNum-socket.Unacknowledged)
 			if availableWindow <= 0 {
-				// 没有可用的窗口，等待 ACK
+				// 没有可用的窗口，启动零窗口探测
+				if !socket.zeroWindowProbing {
+					socket.zeroWindowProbing = true
+					socket.zeroWindowProbeDone = make(chan struct{})
+					socket.zeroWindowProbeTicker = time.NewTicker(5 * time.Second)
+					go socket.zeroWindowProbeLoop()
+				}
 				socket.mu.Unlock()
 				break
+			} else {
+				// 有可用窗口，停止零窗口探测
+				if socket.zeroWindowProbing {
+					close(socket.zeroWindowProbeDone)
+					socket.zeroWindowProbeTicker.Stop()
+					socket.zeroWindowProbing = false
+				}
+
+				// 发送数据
+				maxSegmentSize := min(int(availableWindow), 1024) // 假设MSS为1024字节
+				dataLen := min(len(socket.SendBuffer), maxSegmentSize)
+				payload := socket.SendBuffer[:dataLen]
+
+				// 发送数据包
+				err := socket.tcpProto.sendTCPPacket(socket, header.TCPFlagAck, payload)
+				if err != nil {
+					fmt.Printf("Error sending data: %v\n", err)
+					socket.mu.Unlock()
+					break
+				}
+
+				// 从发送缓冲区中移除已发送的数据
+				socket.SendBuffer = socket.SendBuffer[dataLen:]
+				fmt.Printf("Sending data: %s\n", string(payload))
+
+				// 通知可能等待空间的写入操作
+				if len(socket.spaceAvailable) == 0 {
+					socket.spaceAvailable <- struct{}{}
+				}
+
+				socket.mu.Unlock()
 			}
+		}
+	}
+}
 
-			// 发送数据
-			maxSegmentSize := min(int(availableWindow), 1024) // 假设 MSS 为 1024 字节
-			dataLen := min(len(socket.SendBuffer), maxSegmentSize)
-			payload := socket.SendBuffer[:dataLen]
-
-			// 发送数据包
+func (socket *TCPSocket) zeroWindowProbeLoop() {
+	for {
+		select {
+		case <-socket.zeroWindowProbeTicker.C:
+			socket.mu.Lock()
+			if socket.State != StateEstablished {
+				socket.mu.Unlock()
+				return
+			}
+			// 发送零窗口探测包
+			payload := []byte{0} // 发送1字节的负载
 			err := socket.tcpProto.sendTCPPacket(socket, header.TCPFlagAck, payload)
 			if err != nil {
-				fmt.Printf("Error sending data: %v\n", err)
-				socket.mu.Unlock()
-				break
+				fmt.Printf("Error sending zero-window probe: %v\n", err)
+			} else {
+				fmt.Printf("Sent zero-window probe\n")
 			}
-
-			// 从发送缓冲区中移除已发送的数据
-			socket.SendBuffer = socket.SendBuffer[dataLen:]
-			fmt.Printf("Sending data: %s\n", string(payload))
-
-			// 通知可能等待空间的写入操作
-			if len(socket.spaceAvailable) == 0 {
-				socket.spaceAvailable <- struct{}{}
-			}
-
 			socket.mu.Unlock()
+		case <-socket.zeroWindowProbeDone:
+			return
 		}
 	}
 }
