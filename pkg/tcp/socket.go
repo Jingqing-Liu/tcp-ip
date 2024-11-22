@@ -387,13 +387,25 @@ func (socket *TCPSocket) zeroWindowProbeLoop() {
 				socket.mu.Unlock()
 				return
 			}
-			// 发送零窗口探测包
-			payload := []byte{0} // 发送1字节的负载
-			err := socket.tcpProto.sendTCPPacket(socket, header.TCPFlagAck, payload)
-			if err != nil {
-				fmt.Printf("Error sending zero-window probe: %v\n", err)
+			if len(socket.SendBuffer) > 0 {
+				// 发送发送缓冲区中的下一个字节
+				payload := socket.SendBuffer[:1]
+				err := socket.tcpProto.sendTCPPacket(socket, header.TCPFlagAck, payload)
+				if err != nil {
+					fmt.Printf("Error sending zero-window probe: %v\n", err)
+				} else {
+					fmt.Printf("Sent zero-window probe with data\n")
+					// 更新发送序列号和发送缓冲区
+					socket.SendBuffer = socket.SendBuffer[1:]
+				}
 			} else {
-				fmt.Printf("Sent zero-window probe\n")
+				// 没有数据可发送，发送一个空的ACK包
+				err := socket.tcpProto.sendTCPPacket(socket, header.TCPFlagAck, nil)
+				if err != nil {
+					fmt.Printf("Error sending zero-window probe: %v\n", err)
+				} else {
+					fmt.Printf("Sent zero-window probe with no data\n")
+				}
 			}
 			socket.mu.Unlock()
 		case <-socket.zeroWindowProbeDone:
