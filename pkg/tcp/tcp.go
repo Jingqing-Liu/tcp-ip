@@ -86,187 +86,50 @@ func (tcpProto *TCPProtocol) HandleTCPPacket(ipHeader ipv4header.IPv4Header, tcp
 	switch socket.State {
 	case StateSynSent:
 		if tcpHeader.Flags&(header.TCPFlagSyn|header.TCPFlagAck) == (header.TCPFlagSyn | header.TCPFlagAck) {
-			fmt.Printf("Received SYN+ACK on socket %d\n", socket.ID)
 			socket.AckNum = tcpHeader.SeqNum + 1
-			socket.ExpectedSeqNum = tcpHeader.SeqNum + 1
 			socket.State = StateEstablished
 			socket.SendWindowSize = tcpHeader.WindowSize
-
-			// **Update Unacknowledged and Remove Acknowledged Segments**
-			if tcpHeader.AckNum > socket.Unacknowledged {
-				socket.Unacknowledged = tcpHeader.AckNum
-
-				// Remove acknowledged segments and update RTT estimation
-				var newQueue []Segment
-				for _, seg := range socket.RetransmissionQueue {
-					segEnd := seg.SeqNum + uint32(len(seg.Payload))
-					if seg.Flags&header.TCPFlagSyn != 0 || seg.Flags&header.TCPFlagFin != 0 {
-						segEnd++
-					}
-					if segEnd <= tcpHeader.AckNum {
-						// Segment has been acknowledged
-						sentTime, ok := socket.RTTMeasureTime[seg.SeqNum]
-						if ok {
-							RTTMeasured := time.Since(sentTime)
-							// Update SRTT and RTO using RFC 6298
-							if socket.SRTT == 0 {
-								socket.SRTT = RTTMeasured
-								socket.RTTVar = RTTMeasured / 2
-							} else {
-								socket.RTTVar = time.Duration((1-socket.beta)*float64(socket.RTTVar) + socket.beta*float64(absDuration(socket.SRTT-RTTMeasured)))
-								socket.SRTT = time.Duration((1-socket.alpha)*float64(socket.SRTT) + socket.alpha*float64(RTTMeasured))
-							}
-							// Update RTO
-							socket.RTO = socket.SRTT + maxDuration(socket.RTOMin, 4*socket.RTTVar)
-							if socket.RTO < socket.RTOMin {
-								socket.RTO = socket.RTOMin
-							} else if socket.RTO > socket.RTOMax {
-								socket.RTO = socket.RTOMax
-							}
-							fmt.Printf("Updated SRTT to %v, RTO to %v\n", socket.SRTT, socket.RTO)
-						}
-						// Remove from RTTMeasureTime
-						delete(socket.RTTMeasureTime, seg.SeqNum)
-					} else {
-						// Segment not yet acknowledged; keep it in the queue
-						newQueue = append(newQueue, seg)
-					}
-				}
-				socket.RetransmissionQueue = newQueue
-
-				// Reset RTO timer
-				if socket.rtoTimer != nil {
-					socket.rtoTimer.Stop()
-				}
-				if len(socket.RetransmissionQueue) > 0 {
-					socket.startRTO()
-				} else {
-					socket.RTOActive = false
-				}
-			}
-
 			// Send ACK
 			err := tcpProto.sendTCPPacket(socket, header.TCPFlagAck, nil)
 			if err != nil {
 				fmt.Printf("Failed to send ACK: %v\n", err)
-			} else {
-				fmt.Printf("Sent ACK in response to SYN+ACK on socket %d\n", socket.ID)
 			}
 			fmt.Printf("Connection established on socket %d\n", socket.ID)
 		} else {
 			fmt.Printf("Unexpected packet flags during SYN-ACK handling on socket %d\n", socket.ID)
 		}
-
 	case StateSynReceived:
 		if tcpHeader.Flags&header.TCPFlagAck != 0 {
-			fmt.Printf("Received ACK for SYN+ACK on socket %d\n", socket.ID)
-			socket.AckNum = tcpHeader.SeqNum
-			socket.ExpectedSeqNum = tcpHeader.SeqNum // Update ExpectedSeqNum if necessary
+			// Received ACK, connection established
 			socket.State = StateEstablished
+			socket.AckNum = tcpHeader.SeqNum
 			socket.SendWindowSize = tcpHeader.WindowSize // Update SendWindowSize
-
-			// **Update Unacknowledged and Remove Acknowledged Segments**
-			if tcpHeader.AckNum > socket.Unacknowledged {
-				socket.Unacknowledged = tcpHeader.AckNum
-
-				// Remove acknowledged segments and update RTT estimation
-				var newQueue []Segment
-				for _, seg := range socket.RetransmissionQueue {
-					segEnd := seg.SeqNum + uint32(len(seg.Payload))
-					if seg.Flags&header.TCPFlagSyn != 0 || seg.Flags&header.TCPFlagFin != 0 {
-						segEnd++
-					}
-					if segEnd <= tcpHeader.AckNum {
-						// Segment has been acknowledged
-						sentTime, ok := socket.RTTMeasureTime[seg.SeqNum]
-						if ok {
-							RTTMeasured := time.Since(sentTime)
-							// Update SRTT and RTO using RFC 6298
-							if socket.SRTT == 0 {
-								socket.SRTT = RTTMeasured
-								socket.RTTVar = RTTMeasured / 2
-							} else {
-								socket.RTTVar = time.Duration((1-socket.beta)*float64(socket.RTTVar) + socket.beta*float64(absDuration(socket.SRTT-RTTMeasured)))
-								socket.SRTT = time.Duration((1-socket.alpha)*float64(socket.SRTT) + socket.alpha*float64(RTTMeasured))
-							}
-							// Update RTO
-							socket.RTO = socket.SRTT + maxDuration(socket.RTOMin, 4*socket.RTTVar)
-							if socket.RTO < socket.RTOMin {
-								socket.RTO = socket.RTOMin
-							} else if socket.RTO > socket.RTOMax {
-								socket.RTO = socket.RTOMax
-							}
-							fmt.Printf("Updated SRTT to %v, RTO to %v\n", socket.SRTT, socket.RTO)
-						}
-						// Remove from RTTMeasureTime
-						delete(socket.RTTMeasureTime, seg.SeqNum)
-					} else {
-						// Segment not yet acknowledged; keep it in the queue
-						newQueue = append(newQueue, seg)
-					}
-				}
-				socket.RetransmissionQueue = newQueue
-
-				// Reset RTO timer
-				if socket.rtoTimer != nil {
-					socket.rtoTimer.Stop()
-				}
-				if len(socket.RetransmissionQueue) > 0 {
-					socket.startRTO()
-				} else {
-					socket.RTOActive = false
-				}
-			}
-
 			fmt.Printf("Connection established on socket %d\n", socket.ID)
 		} else {
 			fmt.Printf("Unexpected packet flags during SYN_RECEIVED state on socket %d\n", socket.ID)
 		}
-
 	case StateEstablished:
 		if len(tcpPayload) > 0 {
-			if tcpHeader.SeqNum == socket.ExpectedSeqNum {
-				// 正常顺序的段
-				socket.ReceiveBuffer = append(socket.ReceiveBuffer, tcpPayload...)
-				socket.ExpectedSeqNum += uint32(len(tcpPayload))
-				socket.RecvWindowSize -= uint16(len(tcpPayload))
+			// Append data to receive buffer
+			socket.ReceiveBuffer = append(socket.ReceiveBuffer, tcpPayload...)
+			socket.RecvWindowSize -= uint16(len(tcpPayload))
+			fmt.Printf("HandleTCPPacket: Appended data to ReceiveBuffer, current buffer: %s\n", string(socket.ReceiveBuffer))
 
-				// 检查乱序队列中是否有下一个期望的段
-				for {
-					payload, ok := socket.OutOfOrderSegments[socket.ExpectedSeqNum]
-					if ok {
-						socket.ReceiveBuffer = append(socket.ReceiveBuffer, payload...)
-						socket.ExpectedSeqNum += uint32(len(payload))
-						socket.RecvWindowSize -= uint16(len(payload))
-						delete(socket.OutOfOrderSegments, socket.ExpectedSeqNum)
-					} else {
-						break
-					}
-				}
-
-				// 通知数据可用
-				select {
-				case socket.dataAvailable <- struct{}{}:
-				default:
-				}
-			} else if tcpHeader.SeqNum > socket.ExpectedSeqNum {
-				// 乱序段，存储到乱序队列
-				socket.OutOfOrderSegments[tcpHeader.SeqNum] = tcpPayload
-				fmt.Printf("Received out-of-order segment SeqNum=%d, ExpectedSeqNum=%d\n", tcpHeader.SeqNum, socket.ExpectedSeqNum)
-			} else {
-				// 重复或旧的段，忽略
-				fmt.Printf("Received duplicate or old segment SeqNum=%d, ExpectedSeqNum=%d\n", tcpHeader.SeqNum, socket.ExpectedSeqNum)
+			// Signal data availability
+			select {
+			case socket.dataAvailable <- struct{}{}:
+				fmt.Println("HandleTCPPacket: Signaled dataAvailable channel.")
+			default:
+				fmt.Println("HandleTCPPacket: dataAvailable channel is already full.")
 			}
-
-			// 发送 ACK，确认到目前为止收到的所有数据
-			socket.AckNum = socket.ExpectedSeqNum
+			// Send ACK
+			socket.AckNum = tcpHeader.SeqNum + uint32(len(tcpPayload))
 			err := tcpProto.sendTCPPacket(socket, header.TCPFlagAck, nil)
 			if err != nil {
 				fmt.Printf("Failed to send ACK: %v\n", err)
 			}
 			fmt.Printf("Received data: %s\n", string(tcpPayload))
 		}
-
 		// Handle FIN
 		if tcpHeader.Flags&header.TCPFlagFin != 0 {
 			socket.State = StateCloseWait
@@ -281,65 +144,7 @@ func (tcpProto *TCPProtocol) HandleTCPPacket(ipHeader ipv4header.IPv4Header, tcp
 		// Handle ACKs
 		if tcpHeader.Flags&header.TCPFlagAck != 0 {
 			if tcpHeader.AckNum > socket.Unacknowledged {
-				// 更新 Unacknowledged
 				socket.Unacknowledged = tcpHeader.AckNum
-
-				// 移除已确认的段并更新 RTT 估计
-				var newQueue []Segment
-				for _, seg := range socket.RetransmissionQueue {
-					segEnd := seg.SeqNum + uint32(len(seg.Payload))
-					if seg.Flags&header.TCPFlagSyn != 0 || seg.Flags&header.TCPFlagFin != 0 {
-						segEnd++
-					}
-					if segEnd <= tcpHeader.AckNum {
-						// 段已被确认，计算 RTT
-						sentTime, ok := socket.RTTMeasureTime[seg.SeqNum]
-						if ok {
-							RTTMeasured := time.Since(sentTime)
-							// 更新 SRTT 和 RTTVar，使用 RFC6298 算法
-							if socket.SRTT == 0 {
-								socket.SRTT = RTTMeasured
-								socket.RTTVar = RTTMeasured / 2
-							} else {
-								socket.RTTVar = time.Duration((1-socket.beta)*float64(socket.RTTVar) + socket.beta*float64(absDuration(socket.SRTT-RTTMeasured)))
-								socket.SRTT = time.Duration((1-socket.alpha)*float64(socket.SRTT) + socket.alpha*float64(RTTMeasured))
-							}
-							// 更新 RTO
-							socket.RTO = socket.SRTT + maxDuration(socket.RTOMin, 4*socket.RTTVar)
-							if socket.RTO < socket.RTOMin {
-								socket.RTO = socket.RTOMin
-							} else if socket.RTO > socket.RTOMax {
-								socket.RTO = socket.RTOMax
-							}
-							fmt.Printf("Updated SRTT to %v, RTO to %v\n", socket.SRTT, socket.RTO)
-						}
-						// 从 RTTMeasureTime 中移除
-						delete(socket.RTTMeasureTime, seg.SeqNum)
-					} else {
-						// 段尚未被确认，保留在队列中
-						newQueue = append(newQueue, seg)
-					}
-				}
-				socket.RetransmissionQueue = newQueue
-
-				// 重置 RTO 计时器
-				if socket.rtoTimer != nil {
-					socket.rtoTimer.Stop()
-				}
-				if len(socket.RetransmissionQueue) > 0 {
-					// 按照新的 RTO 重启计时器
-					socket.startRTO()
-				} else {
-					socket.RTOActive = false
-				}
-
-				// 通知发送线程可能可以发送更多数据
-				if len(socket.sendChan) == 0 {
-					socket.sendChan <- true
-				}
-			}
-
-			if tcpHeader.Flags&header.TCPFlagAck != 0 {
 				// 更新发送窗口大小
 				socket.SendWindowSize = tcpHeader.WindowSize
 

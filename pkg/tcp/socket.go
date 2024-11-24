@@ -54,21 +54,6 @@ type TCPSocket struct {
 	zeroWindowProbing     bool
 	zeroWindowProbeTicker *time.Ticker
 	zeroWindowProbeDone   chan struct{}
-	RetransmissionQueue   []Segment
-	RTO                   time.Duration
-	SRTT                  time.Duration
-	RTTVar                time.Duration
-	RTTMeasureTime        map[uint32]time.Time
-	MaxRetransmissions    int
-	RTOActive             bool
-	rtoTimer              *time.Timer
-	alpha                 float64
-	beta                  float64
-	RTOMin                time.Duration
-	RTOMax                time.Duration
-	OutOfOrderSegments    map[uint32][]byte
-	ExpectedSeqNum        uint32
-	SendBufferStartSeqNum uint32 // The sequence number of the first byte in the SendBuffer
 }
 
 // TCPManager manages all TCP sockets
@@ -252,6 +237,7 @@ func (tm *TCPManager) allocatePort() (uint16, error) {
 	return 0, fmt.Errorf("could not allocate a free port")
 }
 
+// VConnect initiates a connection to a remote address and port
 func (tcpProto *TCPProtocol) VConnect(remoteIP netip.Addr, remotePort uint16) (*VTCPConn, error) {
 	// Allocate local port
 	localIP := tcpProto.ipHandler.GetLocalIP()
@@ -270,22 +256,29 @@ func (tcpProto *TCPProtocol) VConnect(remoteIP netip.Addr, remotePort uint16) (*
 		return nil, err
 	}
 
-	// Wait for the connection to be established
-	timeout := time.Second * 75 // Adjust the timeout as needed
-	startTime := time.Now()
-	for {
-		socket.mu.Lock()
-		if socket.State == StateEstablished {
+	// Wait for the connection to be established with a retry mechanism
+	retries := 3
+	timeout := time.Second * 2
+	for retries > 0 {
+		for i := 0; i < int(timeout/time.Millisecond/100); i++ { // Wait in steps of 100ms
+			socket.mu.Lock()
+			if socket.State == StateEstablished {
+				socket.mu.Unlock()
+				return &VTCPConn{socket: socket}, nil
+			}
 			socket.mu.Unlock()
-			return &VTCPConn{socket: socket}, nil
+			time.Sleep(100 * time.Millisecond)
 		}
-		socket.mu.Unlock()
-
-		if time.Since(startTime) > timeout {
-			return nil, fmt.Errorf("failed to establish connection after timeout")
+		fmt.Printf("Retrying SYN for socket ID %d\n", socket.ID)
+		err = tcpProto.sendTCPPacket(socket, header.TCPFlagSyn, nil)
+		if err != nil {
+			return nil, err
 		}
-		time.Sleep(100 * time.Millisecond)
+		retries--
+		timeout *= 2 // Exponential backoff
 	}
+
+	return &VTCPConn{socket: socket}, nil
 }
 
 // CreateConnectionSocket creates a connection socket with the specified initial state
@@ -315,19 +308,6 @@ func (tm *TCPManager) CreateConnectionSocket(localIP netip.Addr, localPort uint1
 	}
 	socket.NextSeqNum = rand.Uint32()
 	socket.Unacknowledged = socket.NextSeqNum
-	socket.SendBufferStartSeqNum = socket.Unacknowledged
-
-	socket.RTTMeasureTime = make(map[uint32]time.Time)
-	socket.MaxRetransmissions = 5
-	socket.alpha = 0.125 // α = 0.125
-	socket.beta = 0.25   // β = 0.25
-	socket.RTOMin = 1 * time.Second
-	socket.RTOMax = 60 * time.Second
-	socket.SRTT = 0
-	socket.RTTVar = 0
-	socket.RTO = socket.RTOMin
-	socket.OutOfOrderSegments = make(map[uint32][]byte)
-	socket.ExpectedSeqNum = 0 // 将在握手时初始化
 
 	socket.manager = tm
 	tm.sockets[tm.nextID] = socket
@@ -354,7 +334,6 @@ func (socket *TCPSocket) SendThread() {
 			availableWindow := int32(socket.SendWindowSize) - int32(socket.NextSeqNum-socket.Unacknowledged)
 			if availableWindow <= 0 {
 				// 没有可用的窗口，启动零窗口探测
-				fmt.Printf("test 1 %d\n", socket.ID)
 				if !socket.zeroWindowProbing {
 					socket.zeroWindowProbing = true
 					socket.zeroWindowProbeDone = make(chan struct{})
@@ -365,18 +344,17 @@ func (socket *TCPSocket) SendThread() {
 				break
 			} else {
 				// 有可用窗口，停止零窗口探测
-				fmt.Printf("test 2 %d\n", socket.ID)
 				if socket.zeroWindowProbing {
 					close(socket.zeroWindowProbeDone)
 					socket.zeroWindowProbeTicker.Stop()
 					socket.zeroWindowProbing = false
 				}
-				fmt.Printf("test 3 %d\n", socket.ID)
+
 				// 发送数据
 				maxSegmentSize := min(int(availableWindow), 1024) // 假设MSS为1024字节
 				dataLen := min(len(socket.SendBuffer), maxSegmentSize)
 				payload := socket.SendBuffer[:dataLen]
-				fmt.Printf("test 4 %d\n", socket.ID)
+
 				// 发送数据包
 				err := socket.tcpProto.sendTCPPacket(socket, header.TCPFlagAck, payload)
 				if err != nil {
@@ -384,12 +362,11 @@ func (socket *TCPSocket) SendThread() {
 					socket.mu.Unlock()
 					break
 				}
-				fmt.Printf("test 5 %d\n", socket.ID)
+
 				// 从发送缓冲区中移除已发送的数据
 				socket.SendBuffer = socket.SendBuffer[dataLen:]
 				fmt.Printf("Sending data: %s\n", string(payload))
 
-				fmt.Printf("test 6 %d\n", socket.ID)
 				// 通知可能等待空间的写入操作
 				if len(socket.spaceAvailable) == 0 {
 					socket.spaceAvailable <- struct{}{}
@@ -479,12 +456,6 @@ func (conn *VTCPConn) VRead(buf []byte) (int, error) {
 	conn.socket.ReceiveBuffer = conn.socket.ReceiveBuffer[n:]
 	conn.socket.RecvWindowSize += uint16(n) // 更新接收窗口大小
 
-	// **在读取数据后，发送ACK，告知发送方窗口大小已更新**
-	err := conn.socket.tcpProto.sendTCPPacket(conn.socket, header.TCPFlagAck, nil)
-	if err != nil {
-		fmt.Printf("Failed to send window update ACK: %v\n", err)
-	}
-
 	return n, nil
 }
 
@@ -534,9 +505,8 @@ func (conn *VTCPConn) VWrite(data []byte) (int, error) {
 		totalWritten += writeLen
 
 		// 通知发送线程有数据要发送
-		select {
-		case conn.socket.sendChan <- true:
-		default:
+		if len(conn.socket.sendChan) == 0 {
+			conn.socket.sendChan <- true
 		}
 
 		conn.socket.mu.Unlock()
