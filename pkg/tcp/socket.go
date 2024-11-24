@@ -54,6 +54,13 @@ type TCPSocket struct {
 	zeroWindowProbing     bool
 	zeroWindowProbeTicker *time.Ticker
 	zeroWindowProbeDone   chan struct{}
+
+	retransmissionQueue []RetransmissionSegment
+	earlyArrivalQueue   []ReceivedSegment
+	estimatedRTT        time.Duration
+	devRTT              time.Duration
+	RTO                 time.Duration
+	retransmissionTimer *time.Timer
 }
 
 // TCPManager manages all TCP sockets
@@ -308,6 +315,10 @@ func (tm *TCPManager) CreateConnectionSocket(localIP netip.Addr, localPort uint1
 	}
 	socket.NextSeqNum = rand.Uint32()
 	socket.Unacknowledged = socket.NextSeqNum
+
+	socket.RTO = time.Second
+	socket.estimatedRTT = 0
+	socket.devRTT = 0
 
 	socket.manager = tm
 	tm.sockets[tm.nextID] = socket

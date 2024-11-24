@@ -110,40 +110,65 @@ func (tcpProto *TCPProtocol) HandleTCPPacket(ipHeader ipv4header.IPv4Header, tcp
 		}
 	case StateEstablished:
 		if len(tcpPayload) > 0 {
-			// Append data to receive buffer
-			socket.ReceiveBuffer = append(socket.ReceiveBuffer, tcpPayload...)
-			socket.RecvWindowSize -= uint16(len(tcpPayload))
-			fmt.Printf("HandleTCPPacket: Appended data to ReceiveBuffer, current buffer: %s\n", string(socket.ReceiveBuffer))
+			expectedSeqNum := socket.AckNum
+			if tcpHeader.SeqNum == expectedSeqNum {
+				// In-order segment
+				socket.ReceiveBuffer = append(socket.ReceiveBuffer, tcpPayload...)
+				socket.AckNum += uint32(len(tcpPayload))
+				socket.RecvWindowSize -= uint16(len(tcpPayload))
 
-			// Signal data availability
-			select {
-			case socket.dataAvailable <- struct{}{}:
-				fmt.Println("HandleTCPPacket: Signaled dataAvailable channel.")
-			default:
-				fmt.Println("HandleTCPPacket: dataAvailable channel is already full.")
+				// Signal data availability
+				select {
+				case socket.dataAvailable <- struct{}{}:
+				default:
+				}
+
+				// Process any buffered out-of-order segments
+				socket.processEarlyArrivals()
+
+				// Send ACK
+				err := tcpProto.sendTCPPacket(socket, header.TCPFlagAck, nil)
+				if err != nil {
+					fmt.Printf("Failed to send ACK: %v\n", err)
+				}
+			} else if tcpHeader.SeqNum > expectedSeqNum {
+				// Out-of-order segment
+				segment := ReceivedSegment{
+					seqNum: tcpHeader.SeqNum,
+					data:   tcpPayload,
+				}
+				socket.earlyArrivalQueue = append(socket.earlyArrivalQueue, segment)
+
+				// Send ACK for the last in-order segment
+				err := tcpProto.sendTCPPacket(socket, header.TCPFlagAck, nil)
+				if err != nil {
+					fmt.Printf("Failed to send ACK: %v\n", err)
+				}
+			} else {
+				// Duplicate segment
+				fmt.Printf("Duplicate segment received, ignoring\n")
 			}
-			// Send ACK
-			socket.AckNum = tcpHeader.SeqNum + uint32(len(tcpPayload))
-			err := tcpProto.sendTCPPacket(socket, header.TCPFlagAck, nil)
-			if err != nil {
-				fmt.Printf("Failed to send ACK: %v\n", err)
-			}
-			fmt.Printf("Received data: %s\n", string(tcpPayload))
-		}
-		// Handle FIN
-		if tcpHeader.Flags&header.TCPFlagFin != 0 {
-			socket.State = StateCloseWait
-			socket.AckNum = tcpHeader.SeqNum + 1
-			err := tcpProto.sendTCPPacket(socket, header.TCPFlagAck, nil)
-			if err != nil {
-				fmt.Printf("Failed to send ACK for FIN: %v\n", err)
-			}
-			fmt.Printf("Received FIN, transitioning to CLOSE_WAIT on socket %d\n", socket.ID)
 		}
 
 		// Handle ACKs
 		if tcpHeader.Flags&header.TCPFlagAck != 0 {
 			if tcpHeader.AckNum > socket.Unacknowledged {
+				socket.removeAcknowledgedSegments(tcpHeader.AckNum)
+				socket.Unacknowledged = tcpHeader.AckNum
+
+				// Update send window size
+				socket.SendWindowSize = tcpHeader.WindowSize
+
+				// Restart or stop retransmission timer
+				if len(socket.retransmissionQueue) > 0 {
+					socket.retransmissionTimer.Reset(socket.RTO)
+				} else {
+					if socket.retransmissionTimer != nil {
+						socket.retransmissionTimer.Stop()
+						socket.retransmissionTimer = nil
+					}
+				}
+
 				socket.Unacknowledged = tcpHeader.AckNum
 				// 更新发送窗口大小
 				socket.SendWindowSize = tcpHeader.WindowSize
@@ -155,7 +180,7 @@ func (tcpProto *TCPProtocol) HandleTCPPacket(ipHeader ipv4header.IPv4Header, tcp
 					socket.zeroWindowProbing = false
 				}
 
-				// 通知发送线程可能可以发送更多数据
+				// Notify send thread
 				if len(socket.sendChan) == 0 {
 					socket.sendChan <- true
 				}

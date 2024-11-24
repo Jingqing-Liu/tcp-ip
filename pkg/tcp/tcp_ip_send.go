@@ -2,6 +2,7 @@ package tcp
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/google/netstack/tcpip/header"
 )
@@ -37,6 +38,23 @@ func (tcpProto *TCPProtocol) sendTCPPacket(socket *TCPSocket, flags uint8, paylo
 
 	fmt.Printf("sendTCPPacket: Sending packet with SeqNum=%d, AckNum=%d, Flags=%s, Payload=%s\n",
 		tcpHdr.SeqNum, tcpHdr.AckNum, TCPFlagsAsString(tcpHdr.Flags), string(payload))
+
+	// After sending the packet
+	if len(payload) > 0 || flags&header.TCPFlagSyn != 0 || flags&header.TCPFlagFin != 0 {
+		segment := RetransmissionSegment{
+			seqNum:          tcpHdr.SeqNum,
+			data:            payload,
+			sendTime:        time.Now(),
+			retransmitCount: 0,
+			RTO:             socket.RTO,
+		}
+
+		socket.retransmissionQueue = append(socket.retransmissionQueue, segment)
+		// Start retransmission timer if not running
+		if socket.retransmissionTimer == nil {
+			socket.startRetransmissionTimer()
+		}
+	}
 
 	// After sending, update NextSeqNum
 	increment := uint32(len(payload))
