@@ -93,8 +93,8 @@ func (socket *TCPSocket) updateRTT(sampleRTT time.Duration) {
 	}
 
 	socket.RTO = socket.estimatedRTT + 4*socket.devRTT
-	if socket.RTO < time.Second {
-		socket.RTO = time.Second
+	if socket.RTO < time.Millisecond {
+		socket.RTO = time.Millisecond
 	} else if socket.RTO > MaxRTO {
 		socket.RTO = MaxRTO
 	}

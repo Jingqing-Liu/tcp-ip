@@ -317,7 +317,7 @@ func (tm *TCPManager) CreateConnectionSocket(localIP netip.Addr, localPort uint1
 	socket.NextSeqNum = rand.Uint32()
 	socket.Unacknowledged = socket.NextSeqNum
 
-	socket.RTO = time.Second
+	socket.RTO = time.Millisecond
 	socket.estimatedRTT = 0
 	socket.devRTT = 0
 
@@ -363,7 +363,7 @@ func (socket *TCPSocket) SendThread() {
 				}
 
 				// 发送数据
-				maxSegmentSize := min(int(availableWindow), 1024) // 假设MSS为1024字节
+				maxSegmentSize := min(int(availableWindow), 1360) // MSS = 1360 bytes
 				dataLen := min(len(socket.SendBuffer), maxSegmentSize)
 				payload := socket.SendBuffer[:dataLen]
 
