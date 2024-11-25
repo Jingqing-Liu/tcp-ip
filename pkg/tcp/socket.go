@@ -257,13 +257,13 @@ func (tcpProto *TCPProtocol) VConnect(remoteIP netip.Addr, remotePort uint16) (*
 
 	socket := tcpProto.manager.sockets[socketID]
 
-	fmt.Printf("6")
+	// fmt.Printf("6")
 	// Send SYN
 	err = tcpProto.sendTCPPacketConnect(socket, header.TCPFlagSyn, nil)
 	if err != nil {
 		return nil, err
 	}
-	fmt.Printf("7")
+	// fmt.Printf("7")
 	// Wait for the connection to be established with a retry mechanism
 	retries := 3
 	timeout := time.Second * 2
@@ -318,7 +318,7 @@ func (tm *TCPManager) CreateConnectionSocket(localIP netip.Addr, localPort uint1
 	// socket.NextSeqNum = rand.Uint32()
 	// socket.Unacknowledged = socket.NextSeqNum
 
-	socket.RTO = time.Millisecond
+	socket.RTO = RTO_min
 	socket.estimatedRTT = 0
 	socket.devRTT = 0
 
@@ -326,17 +326,17 @@ func (tm *TCPManager) CreateConnectionSocket(localIP netip.Addr, localPort uint1
 	tm.sockets[tm.nextID] = socket
 	tm.portInUse[localPort] = true
 	tm.nextID++
-	fmt.Printf("1")
+	// fmt.Printf("1")
 	go socket.SendThread()
-	fmt.Printf("2")
+	// fmt.Printf("2")
 	return socket.ID
 }
 
 func (socket *TCPSocket) SendThread() {
 	for {
-		fmt.Printf("3")
+		// fmt.Printf("3")
 		<-socket.sendChan // 等待发送信号
-		fmt.Printf("4")
+		// fmt.Printf("4")
 		for {
 			socket.mu.Lock()
 			if len(socket.SendBuffer) == 0 || socket.State != StateEstablished {
@@ -351,7 +351,7 @@ func (socket *TCPSocket) SendThread() {
 				if !socket.zeroWindowProbing {
 					socket.zeroWindowProbing = true
 					socket.zeroWindowProbeDone = make(chan struct{})
-					socket.zeroWindowProbeTicker = time.NewTicker(100 * time.Millisecond)
+					socket.zeroWindowProbeTicker = time.NewTicker(1 * time.Millisecond)
 					go socket.zeroWindowProbeLoop()
 				}
 				socket.mu.Unlock()
@@ -379,7 +379,7 @@ func (socket *TCPSocket) SendThread() {
 
 				// 从发送缓冲区中移除已发送的数据
 				socket.SendBuffer = socket.SendBuffer[dataLen:]
-				fmt.Printf("Sending data: %s\n", string(payload))
+				// fmt.Printf("Sending data: %s\n", string(payload))
 
 				// 通知可能等待空间的写入操作
 				if len(socket.spaceAvailable) == 0 {
@@ -389,7 +389,7 @@ func (socket *TCPSocket) SendThread() {
 				socket.mu.Unlock()
 			}
 		}
-		fmt.Printf("5")
+		// fmt.Printf("5")
 	}
 }
 

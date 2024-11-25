@@ -85,9 +85,9 @@ func (tcpProto *TCPProtocol) HandleTCPPacket(ipHeader ipv4header.IPv4Header, tcp
 	// Handle based on current state
 	switch socket.State {
 	case StateSynSent:
-		fmt.Printf("8")
+		// fmt.Printf("8")
 		if tcpHeader.Flags&(header.TCPFlagSyn|header.TCPFlagAck) == (header.TCPFlagSyn | header.TCPFlagAck) {
-			fmt.Printf("9")
+			// fmt.Printf("9")
 			socket.AckNum = tcpHeader.SeqNum + 1
 			socket.State = StateEstablished
 			socket.SendWindowSize = tcpHeader.WindowSize
@@ -97,19 +97,19 @@ func (tcpProto *TCPProtocol) HandleTCPPacket(ipHeader ipv4header.IPv4Header, tcp
 				fmt.Printf("Failed to send ACK: %v\n", err)
 			}
 			fmt.Printf("Connection established on socket %d\n", socket.ID)
-			fmt.Printf("10")
+			// fmt.Printf("10")
 		} else {
 			fmt.Printf("Unexpected packet flags during SYN-ACK handling on socket %d\n", socket.ID)
 		}
 	case StateSynReceived:
-		fmt.Printf("11")
+		// fmt.Printf("11")
 		if tcpHeader.Flags&header.TCPFlagAck != 0 {
 			// Received ACK, connection established
 			socket.State = StateEstablished
 			socket.AckNum = tcpHeader.SeqNum
 			socket.SendWindowSize = tcpHeader.WindowSize // Update SendWindowSize
 			fmt.Printf("Connection established on socket %d\n", socket.ID)
-			fmt.Printf("12")
+			// fmt.Printf("12")
 		} else {
 			fmt.Printf("Unexpected packet flags during SYN_RECEIVED state on socket %d\n", socket.ID)
 		}
@@ -150,8 +150,14 @@ func (tcpProto *TCPProtocol) HandleTCPPacket(ipHeader ipv4header.IPv4Header, tcp
 					fmt.Printf("Failed to send ACK: %v\n", err)
 				}
 			} else {
-				// Duplicate segment
-				fmt.Printf("Duplicate segment received, ignoring\n")
+				// 处理重复的数据段
+				fmt.Printf("Duplicate segment received, sending duplicate ACK\n")
+
+				// 发送ACK，确认已接收的最后一个按序段
+				err := tcpProto.sendTCPPacket(socket, header.TCPFlagAck, nil)
+				if err != nil {
+					fmt.Printf("Failed to send duplicate ACK: %v\n", err)
+				}
 			}
 		}
 
@@ -207,8 +213,8 @@ func (tcpProto *TCPProtocol) HandleTCPPacket(ipHeader ipv4header.IPv4Header, tcp
 			// }
 		}
 
-		fmt.Printf("HandleTCPPacket: Received packet with SeqNum=%d, AckNum=%d, Flags=%s, Payload=%s\n",
-			tcpHeader.SeqNum, tcpHeader.AckNum, TCPFlagsAsString(tcpHeader.Flags), string(tcpPayload))
+		// fmt.Printf("HandleTCPPacket: Received packet with SeqNum=%d, AckNum=%d, Flags=%s, Payload=%s\n",
+		// 	tcpHeader.SeqNum, tcpHeader.AckNum, TCPFlagsAsString(tcpHeader.Flags), string(tcpPayload))
 	case StateFinWait1:
 		if tcpHeader.Flags&header.TCPFlagAck != 0 {
 			// 收到对 FIN 的 ACK，进入 FIN_WAIT_2 状态

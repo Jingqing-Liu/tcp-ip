@@ -36,8 +36,8 @@ func (tcpProto *TCPProtocol) sendTCPPacket(socket *TCPSocket, flags uint8, paylo
 		return err
 	}
 
-	fmt.Printf("sendTCPPacket: Sending packet with SeqNum=%d, AckNum=%d, Flags=%s, Payload=%s\n",
-		tcpHdr.SeqNum, tcpHdr.AckNum, TCPFlagsAsString(tcpHdr.Flags), string(payload))
+	// fmt.Printf("sendTCPPacket: Sending packet with SeqNum=%d, AckNum=%d, Flags=%s, Payload=%s\n",
+	// 	tcpHdr.SeqNum, tcpHdr.AckNum, TCPFlagsAsString(tcpHdr.Flags), string(payload))
 
 	// After sending the packet
 	// 仅在需要重传时，将包加入重传队列
@@ -110,8 +110,8 @@ func (tcpProto *TCPProtocol) sendTCPPacketConnect(socket *TCPSocket, flags uint8
 		return err
 	}
 
-	fmt.Printf("sendTCPPacket: Sending packet with SeqNum=%d, AckNum=%d, Flags=%s, Payload=%s\n",
-		tcpHdr.SeqNum, tcpHdr.AckNum, TCPFlagsAsString(tcpHdr.Flags), string(payload))
+	// fmt.Printf("sendTCPPacket: Sending packet with SeqNum=%d, AckNum=%d, Flags=%s, Payload=%s\n",
+	// 	tcpHdr.SeqNum, tcpHdr.AckNum, TCPFlagsAsString(tcpHdr.Flags), string(payload))
 
 	// After sending, update NextSeqNum
 	increment := uint32(len(payload))

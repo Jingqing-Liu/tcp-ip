@@ -28,6 +28,7 @@ func (socket *TCPSocket) startRetransmissionTimer() {
 
 const MaxRetransmissions = 5
 const MaxRTO = 60 * time.Second
+const RTO_min = 100 * time.Millisecond
 
 func (socket *TCPSocket) handleRetransmissionTimeout() {
 	socket.mu.Lock()
@@ -37,13 +38,23 @@ func (socket *TCPSocket) handleRetransmissionTimeout() {
 		return
 	}
 
-	fmt.Printf("13")
+	// fmt.Printf("13")
 	segment := &socket.retransmissionQueue[0]
 	segment.retransmitCount++
 	if segment.retransmitCount > MaxRetransmissions {
-		fmt.Printf("Exceeded max retransmissions, closing socket %d\n", socket.ID)
+		// fmt.Printf("Exceeded max retransmissions, closing socket %d\n", socket.ID)
 		socket.State = StateClosed
 		socket.manager.RemoveSocket(socket.ID)
+		return
+	}
+
+	// 检查接收窗口是否足够
+	if socket.SendWindowSize < uint16(len(segment.data)) {
+		// 窗口不足，等待窗口更新后重传
+		fmt.Printf("Socket %d: Receiver window (%d) too small for retransmission (%d). Waiting...\n",
+			socket.ID, socket.SendWindowSize, len(segment.data))
+		// 重新启动定时器，以便稍后再次尝试
+		socket.startRetransmissionTimer()
 		return
 	}
 
@@ -52,7 +63,7 @@ func (socket *TCPSocket) handleRetransmissionTimeout() {
 	if socket.RTO > MaxRTO {
 		socket.RTO = MaxRTO
 	}
-	fmt.Printf("14")
+	// fmt.Printf("14")
 	// Retransmit segment
 	err := socket.tcpProto.sendTCPPacketWithSeqNum(socket, segment.seqNum, segment.data)
 	if err != nil {
@@ -94,8 +105,8 @@ func (socket *TCPSocket) updateRTT(sampleRTT time.Duration) {
 	}
 
 	socket.RTO = socket.estimatedRTT + 4*socket.devRTT
-	if socket.RTO < time.Millisecond {
-		socket.RTO = time.Millisecond
+	if socket.RTO < RTO_min {
+		socket.RTO = RTO_min
 	} else if socket.RTO > MaxRTO {
 		socket.RTO = MaxRTO
 	}
@@ -133,7 +144,7 @@ func (tcpProto *TCPProtocol) sendTCPPacketWithSeqNum(socket *TCPSocket, seqNum u
 		return err
 	}
 
-	fmt.Printf("Retransmitted packet with SeqNum=%d\n", seqNum)
+	// fmt.Printf("Retransmitted packet with SeqNum=%d\n", seqNum)
 	return nil
 }
 

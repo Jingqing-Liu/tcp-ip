@@ -22,7 +22,7 @@ func (socket *TCPSocket) zeroWindowProbeLoop() {
 				if err != nil {
 					fmt.Printf("Error sending zero-window probe: %v\n", err)
 				} else {
-					fmt.Printf("Sent zero-window probe with data\n")
+					// fmt.Printf("Sent zero-window probe with data\n")
 					// 更新发送序列号和发送缓冲区
 					socket.SendBuffer = socket.SendBuffer[1:]
 				}
@@ -32,7 +32,7 @@ func (socket *TCPSocket) zeroWindowProbeLoop() {
 				if err != nil {
 					fmt.Printf("Error sending zero-window probe: %v\n", err)
 				} else {
-					fmt.Printf("Sent zero-window probe with no data\n")
+					// fmt.Printf("Sent zero-window probe with no data\n")
 				}
 			}
 			socket.mu.Unlock()
