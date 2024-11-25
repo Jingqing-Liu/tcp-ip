@@ -264,27 +264,27 @@ func (tcpProto *TCPProtocol) VConnect(remoteIP netip.Addr, remotePort uint16) (*
 		return nil, err
 	}
 	fmt.Printf("7")
-	// // Wait for the connection to be established with a retry mechanism
-	// retries := 3
-	// timeout := time.Second * 2
-	// for retries > 0 {
-	// 	for i := 0; i < int(timeout/time.Millisecond/100); i++ { // Wait in steps of 100ms
-	// 		socket.mu.Lock()
-	// 		if socket.State == StateEstablished {
-	// 			socket.mu.Unlock()
-	// 			return &VTCPConn{socket: socket}, nil
-	// 		}
-	// 		socket.mu.Unlock()
-	// 		time.Sleep(100 * time.Millisecond)
-	// 	}
-	// 	fmt.Printf("Retrying SYN for socket ID %d\n", socket.ID)
-	// 	err = tcpProto.sendTCPPacket(socket, header.TCPFlagSyn, nil)
-	// 	if err != nil {
-	// 		return nil, err
-	// 	}
-	// 	retries--
-	// 	timeout *= 2 // Exponential backoff
-	// }
+	// Wait for the connection to be established with a retry mechanism
+	retries := 3
+	timeout := time.Second * 2
+	for retries > 0 {
+		for i := 0; i < int(timeout/time.Millisecond/100); i++ { // Wait in steps of 100ms
+			socket.mu.Lock()
+			if socket.State == StateEstablished {
+				socket.mu.Unlock()
+				return &VTCPConn{socket: socket}, nil
+			}
+			socket.mu.Unlock()
+			time.Sleep(100 * time.Millisecond)
+		}
+		fmt.Printf("Retrying SYN for socket ID %d\n", socket.ID)
+		err = tcpProto.sendTCPPacket(socket, header.TCPFlagSyn, nil)
+		if err != nil {
+			return nil, err
+		}
+		retries--
+		timeout *= 2 // Exponential backoff
+	}
 
 	return &VTCPConn{socket: socket}, nil
 }
