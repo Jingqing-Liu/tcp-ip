@@ -37,6 +37,7 @@ func (socket *TCPSocket) handleRetransmissionTimeout() {
 		return
 	}
 
+	fmt.Printf("13")
 	segment := &socket.retransmissionQueue[0]
 	segment.retransmitCount++
 	if segment.retransmitCount > MaxRetransmissions {
@@ -51,7 +52,7 @@ func (socket *TCPSocket) handleRetransmissionTimeout() {
 	if socket.RTO > MaxRTO {
 		socket.RTO = MaxRTO
 	}
-
+	fmt.Printf("14")
 	// Retransmit segment
 	err := socket.tcpProto.sendTCPPacketWithSeqNum(socket, segment.seqNum, segment.data)
 	if err != nil {

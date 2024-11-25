@@ -62,7 +62,7 @@ func (tcpProto *TCPProtocol) HandleTCPPacket(ipHeader ipv4header.IPv4Header, tcp
 			newSocket.AckNum = tcpHeader.SeqNum + 1
 
 			// Send SYN-ACK
-			err := tcpProto.sendTCPPacket(newSocket, header.TCPFlagSyn|header.TCPFlagAck, nil)
+			err := tcpProto.sendTCPPacketConnect(newSocket, header.TCPFlagSyn|header.TCPFlagAck, nil)
 			if err != nil {
 				fmt.Printf("Failed to send SYN-ACK: %v\n", err)
 			}
@@ -85,7 +85,9 @@ func (tcpProto *TCPProtocol) HandleTCPPacket(ipHeader ipv4header.IPv4Header, tcp
 	// Handle based on current state
 	switch socket.State {
 	case StateSynSent:
+		fmt.Printf("8")
 		if tcpHeader.Flags&(header.TCPFlagSyn|header.TCPFlagAck) == (header.TCPFlagSyn | header.TCPFlagAck) {
+			fmt.Printf("9")
 			socket.AckNum = tcpHeader.SeqNum + 1
 			socket.State = StateEstablished
 			socket.SendWindowSize = tcpHeader.WindowSize
@@ -95,33 +97,23 @@ func (tcpProto *TCPProtocol) HandleTCPPacket(ipHeader ipv4header.IPv4Header, tcp
 				fmt.Printf("Failed to send ACK: %v\n", err)
 			}
 			fmt.Printf("Connection established on socket %d\n", socket.ID)
+			fmt.Printf("10")
 		} else {
 			fmt.Printf("Unexpected packet flags during SYN-ACK handling on socket %d\n", socket.ID)
 		}
 	case StateSynReceived:
+		fmt.Printf("11")
 		if tcpHeader.Flags&header.TCPFlagAck != 0 {
 			// Received ACK, connection established
 			socket.State = StateEstablished
 			socket.AckNum = tcpHeader.SeqNum
 			socket.SendWindowSize = tcpHeader.WindowSize // Update SendWindowSize
 			fmt.Printf("Connection established on socket %d\n", socket.ID)
+			fmt.Printf("12")
 		} else {
 			fmt.Printf("Unexpected packet flags during SYN_RECEIVED state on socket %d\n", socket.ID)
 		}
 	case StateEstablished:
-		if tcpHeader.Flags&header.TCPFlagFin != 0 {
-			// 收到 FIN，更新 AckNum
-			socket.AckNum = tcpHeader.SeqNum + 1
-			// 发送 ACK
-			err := tcpProto.sendTCPPacket(socket, header.TCPFlagAck, nil)
-			if err != nil {
-				fmt.Printf("Failed to send ACK for FIN: %v\n", err)
-			}
-			// 更新连接状态为 CLOSE_WAIT
-			socket.State = StateCloseWait
-			fmt.Printf("Transition to CLOSE_WAIT on socket %d\n", socket.ID)
-		}
-
 		if len(tcpPayload) > 0 {
 			expectedSeqNum := socket.AckNum
 			if tcpHeader.SeqNum == expectedSeqNum {
@@ -161,6 +153,17 @@ func (tcpProto *TCPProtocol) HandleTCPPacket(ipHeader ipv4header.IPv4Header, tcp
 				// Duplicate segment
 				fmt.Printf("Duplicate segment received, ignoring\n")
 			}
+		}
+
+		// Handle FIN
+		if tcpHeader.Flags&header.TCPFlagFin != 0 {
+			socket.State = StateCloseWait
+			socket.AckNum = tcpHeader.SeqNum + 1
+			err := tcpProto.sendTCPPacket(socket, header.TCPFlagAck, nil)
+			if err != nil {
+				fmt.Printf("Failed to send ACK for FIN: %v\n", err)
+			}
+			fmt.Printf("Received FIN, transitioning to CLOSE_WAIT on socket %d\n", socket.ID)
 		}
 
 		// Handle ACKs

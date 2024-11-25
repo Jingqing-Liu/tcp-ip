@@ -257,33 +257,34 @@ func (tcpProto *TCPProtocol) VConnect(remoteIP netip.Addr, remotePort uint16) (*
 
 	socket := tcpProto.manager.sockets[socketID]
 
+	fmt.Printf("6")
 	// Send SYN
-	err = tcpProto.sendTCPPacket(socket, header.TCPFlagSyn, nil)
+	err = tcpProto.sendTCPPacketConnect(socket, header.TCPFlagSyn, nil)
 	if err != nil {
 		return nil, err
 	}
-
-	// Wait for the connection to be established with a retry mechanism
-	retries := 3
-	timeout := time.Second * 2
-	for retries > 0 {
-		for i := 0; i < int(timeout/time.Millisecond/100); i++ { // Wait in steps of 100ms
-			socket.mu.Lock()
-			if socket.State == StateEstablished {
-				socket.mu.Unlock()
-				return &VTCPConn{socket: socket}, nil
-			}
-			socket.mu.Unlock()
-			time.Sleep(100 * time.Millisecond)
-		}
-		fmt.Printf("Retrying SYN for socket ID %d\n", socket.ID)
-		err = tcpProto.sendTCPPacket(socket, header.TCPFlagSyn, nil)
-		if err != nil {
-			return nil, err
-		}
-		retries--
-		timeout *= 2 // Exponential backoff
-	}
+	fmt.Printf("7")
+	// // Wait for the connection to be established with a retry mechanism
+	// retries := 3
+	// timeout := time.Second * 2
+	// for retries > 0 {
+	// 	for i := 0; i < int(timeout/time.Millisecond/100); i++ { // Wait in steps of 100ms
+	// 		socket.mu.Lock()
+	// 		if socket.State == StateEstablished {
+	// 			socket.mu.Unlock()
+	// 			return &VTCPConn{socket: socket}, nil
+	// 		}
+	// 		socket.mu.Unlock()
+	// 		time.Sleep(100 * time.Millisecond)
+	// 	}
+	// 	fmt.Printf("Retrying SYN for socket ID %d\n", socket.ID)
+	// 	err = tcpProto.sendTCPPacket(socket, header.TCPFlagSyn, nil)
+	// 	if err != nil {
+	// 		return nil, err
+	// 	}
+	// 	retries--
+	// 	timeout *= 2 // Exponential backoff
+	// }
 
 	return &VTCPConn{socket: socket}, nil
 }
@@ -314,8 +315,8 @@ func (tm *TCPManager) CreateConnectionSocket(localIP netip.Addr, localPort uint1
 		spaceAvailable: make(chan struct{}, 1),
 	}
 
-	socket.NextSeqNum = rand.Uint32()
-	socket.Unacknowledged = socket.NextSeqNum
+	// socket.NextSeqNum = rand.Uint32()
+	// socket.Unacknowledged = socket.NextSeqNum
 
 	socket.RTO = time.Millisecond
 	socket.estimatedRTT = 0
@@ -325,16 +326,17 @@ func (tm *TCPManager) CreateConnectionSocket(localIP netip.Addr, localPort uint1
 	tm.sockets[tm.nextID] = socket
 	tm.portInUse[localPort] = true
 	tm.nextID++
-
+	fmt.Printf("1")
 	go socket.SendThread()
-
+	fmt.Printf("2")
 	return socket.ID
 }
 
 func (socket *TCPSocket) SendThread() {
 	for {
+		fmt.Printf("3")
 		<-socket.sendChan // 等待发送信号
-
+		fmt.Printf("4")
 		for {
 			socket.mu.Lock()
 			if len(socket.SendBuffer) == 0 || socket.State != StateEstablished {
@@ -387,6 +389,7 @@ func (socket *TCPSocket) SendThread() {
 				socket.mu.Unlock()
 			}
 		}
+		fmt.Printf("5")
 	}
 }
 

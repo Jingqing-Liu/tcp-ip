@@ -457,7 +457,6 @@ func receiveFile(destFile string, port uint16, tcpProto *tcp.TCPProtocol, socket
 		fmt.Printf("Error accepting connection: %v\n", err)
 		return
 	}
-	defer conn.VClose()
 
 	// Remove listener socket after accepting one connection
 	socketsMu.Lock()
@@ -470,6 +469,7 @@ func receiveFile(destFile string, port uint16, tcpProto *tcp.TCPProtocol, socket
 		fmt.Printf("Error creating file %s: %v\n", destFile, err)
 		return
 	}
+	defer conn.VClose()
 
 	totalBytes := 0
 	buf := make([]byte, 1024)
@@ -487,12 +487,6 @@ func receiveFile(destFile string, port uint16, tcpProto *tcp.TCPProtocol, socket
 			fmt.Printf("Error writing to file: %v\n", err)
 			return
 		}
-		// Ensure data is flushed to the file system
-		if err := file.Sync(); err != nil {
-			fmt.Printf("Error syncing file: %v\n", err)
-			return
-		}
-		totalBytes += n
 	}
 
 	fmt.Printf("Received %d total bytes\n", totalBytes)
