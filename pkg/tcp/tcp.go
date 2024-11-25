@@ -109,6 +109,19 @@ func (tcpProto *TCPProtocol) HandleTCPPacket(ipHeader ipv4header.IPv4Header, tcp
 			fmt.Printf("Unexpected packet flags during SYN_RECEIVED state on socket %d\n", socket.ID)
 		}
 	case StateEstablished:
+		if tcpHeader.Flags&header.TCPFlagFin != 0 {
+			// 收到 FIN，更新 AckNum
+			socket.AckNum = tcpHeader.SeqNum + 1
+			// 发送 ACK
+			err := tcpProto.sendTCPPacket(socket, header.TCPFlagAck, nil)
+			if err != nil {
+				fmt.Printf("Failed to send ACK for FIN: %v\n", err)
+			}
+			// 更新连接状态为 CLOSE_WAIT
+			socket.State = StateCloseWait
+			fmt.Printf("Transition to CLOSE_WAIT on socket %d\n", socket.ID)
+		}
+
 		if len(tcpPayload) > 0 {
 			expectedSeqNum := socket.AckNum
 			if tcpHeader.SeqNum == expectedSeqNum {
@@ -169,22 +182,26 @@ func (tcpProto *TCPProtocol) HandleTCPPacket(ipHeader ipv4header.IPv4Header, tcp
 					}
 				}
 
-				socket.Unacknowledged = tcpHeader.AckNum
-				// 更新发送窗口大小
-				socket.SendWindowSize = tcpHeader.WindowSize
-
-				// 如果发送窗口大小非零，停止零窗口探测
-				if socket.SendWindowSize > 0 && socket.zeroWindowProbing {
-					close(socket.zeroWindowProbeDone)
-					socket.zeroWindowProbeTicker.Stop()
-					socket.zeroWindowProbing = false
-				}
-
 				// Notify send thread
 				if len(socket.sendChan) == 0 {
 					socket.sendChan <- true
 				}
+
 			}
+			// 更新发送窗口大小
+			socket.SendWindowSize = tcpHeader.WindowSize
+
+			// 如果发送窗口大小非零，停止零窗口探测
+			if socket.SendWindowSize > 0 && socket.zeroWindowProbing {
+				close(socket.zeroWindowProbeDone)
+				socket.zeroWindowProbeTicker.Stop()
+				socket.zeroWindowProbing = false
+			}
+
+			// // Notify send thread
+			// if len(socket.sendChan) == 0 {
+			// 	socket.sendChan <- true
+			// }
 		}
 
 		fmt.Printf("HandleTCPPacket: Received packet with SeqNum=%d, AckNum=%d, Flags=%s, Payload=%s\n",
@@ -206,7 +223,7 @@ func (tcpProto *TCPProtocol) HandleTCPPacket(ipHeader ipv4header.IPv4Header, tcp
 			fmt.Printf("Transition to TIME_WAIT on socket %d\n", socket.ID)
 			// 开始 TIME_WAIT 计时器，超时后关闭连接
 			go func() {
-				time.Sleep(2 * 60) // MSL 为最大报文段生存时间，通常为 30 秒或 60 秒
+				time.Sleep(2 * time.Minute)
 				socket.mu.Lock()
 				socket.State = StateClosed
 				socket.mu.Unlock()
@@ -226,7 +243,7 @@ func (tcpProto *TCPProtocol) HandleTCPPacket(ipHeader ipv4header.IPv4Header, tcp
 			fmt.Printf("Transition to TIME_WAIT on socket %d\n", socket.ID)
 			// 开始 TIME_WAIT 计时器
 			go func() {
-				time.Sleep(2 * 60)
+				time.Sleep(2 * time.Minute)
 				socket.mu.Lock()
 				socket.State = StateClosed
 				socket.mu.Unlock()

@@ -37,7 +37,7 @@ func (socket *TCPSocket) handleRetransmissionTimeout() {
 		return
 	}
 
-	segment := socket.retransmissionQueue[0]
+	segment := &socket.retransmissionQueue[0]
 	segment.retransmitCount++
 	if segment.retransmitCount > MaxRetransmissions {
 		fmt.Printf("Exceeded max retransmissions, closing socket %d\n", socket.ID)
@@ -57,6 +57,9 @@ func (socket *TCPSocket) handleRetransmissionTimeout() {
 	if err != nil {
 		fmt.Printf("Failed to retransmit segment: %v\n", err)
 	}
+
+	// Update sendTime to now
+	segment.sendTime = time.Now()
 
 	// Restart the timer
 	socket.startRetransmissionTimer()

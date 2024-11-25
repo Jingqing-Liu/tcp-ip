@@ -465,11 +465,11 @@ func receiveFile(destFile string, port uint16, tcpProto *tcp.TCPProtocol, socket
 	socketsMu.Unlock()
 
 	file, err := os.Create(destFile)
+	defer file.Close()
 	if err != nil {
 		fmt.Printf("Error creating file %s: %v\n", destFile, err)
 		return
 	}
-	defer file.Close()
 
 	totalBytes := 0
 	buf := make([]byte, 1024)
@@ -485,6 +485,11 @@ func receiveFile(destFile string, port uint16, tcpProto *tcp.TCPProtocol, socket
 		_, err = file.Write(buf[:n])
 		if err != nil {
 			fmt.Printf("Error writing to file: %v\n", err)
+			return
+		}
+		// Ensure data is flushed to the file system
+		if err := file.Sync(); err != nil {
+			fmt.Printf("Error syncing file: %v\n", err)
 			return
 		}
 		totalBytes += n

@@ -313,6 +313,7 @@ func (tm *TCPManager) CreateConnectionSocket(localIP netip.Addr, localPort uint1
 		AckNum:         0, // Will be set upon receiving data
 		spaceAvailable: make(chan struct{}, 1),
 	}
+
 	socket.NextSeqNum = rand.Uint32()
 	socket.Unacknowledged = socket.NextSeqNum
 
@@ -348,7 +349,7 @@ func (socket *TCPSocket) SendThread() {
 				if !socket.zeroWindowProbing {
 					socket.zeroWindowProbing = true
 					socket.zeroWindowProbeDone = make(chan struct{})
-					socket.zeroWindowProbeTicker = time.NewTicker(5 * time.Second)
+					socket.zeroWindowProbeTicker = time.NewTicker(100 * time.Millisecond)
 					go socket.zeroWindowProbeLoop()
 				}
 				socket.mu.Unlock()
@@ -385,42 +386,6 @@ func (socket *TCPSocket) SendThread() {
 
 				socket.mu.Unlock()
 			}
-		}
-	}
-}
-
-func (socket *TCPSocket) zeroWindowProbeLoop() {
-	for {
-		select {
-		case <-socket.zeroWindowProbeTicker.C:
-			socket.mu.Lock()
-			if socket.State != StateEstablished {
-				socket.mu.Unlock()
-				return
-			}
-			if len(socket.SendBuffer) > 0 {
-				// 发送发送缓冲区中的下一个字节
-				payload := socket.SendBuffer[:1]
-				err := socket.tcpProto.sendTCPPacket(socket, header.TCPFlagAck, payload)
-				if err != nil {
-					fmt.Printf("Error sending zero-window probe: %v\n", err)
-				} else {
-					fmt.Printf("Sent zero-window probe with data\n")
-					// 更新发送序列号和发送缓冲区
-					socket.SendBuffer = socket.SendBuffer[1:]
-				}
-			} else {
-				// 没有数据可发送，发送一个空的ACK包
-				err := socket.tcpProto.sendTCPPacket(socket, header.TCPFlagAck, nil)
-				if err != nil {
-					fmt.Printf("Error sending zero-window probe: %v\n", err)
-				} else {
-					fmt.Printf("Sent zero-window probe with no data\n")
-				}
-			}
-			socket.mu.Unlock()
-		case <-socket.zeroWindowProbeDone:
-			return
 		}
 	}
 }
@@ -546,7 +511,7 @@ func (conn *VTCPConn) VClose() error {
 		// 等待所有数据被确认
 		for conn.socket.Unacknowledged != conn.socket.NextSeqNum {
 			conn.socket.mu.Unlock()
-			time.Sleep(100 * time.Millisecond) // 等待一段时间
+			time.Sleep(1 * time.Second) // 等待一段时间
 			conn.socket.mu.Lock()
 		}
 
