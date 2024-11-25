@@ -510,21 +510,30 @@ func (conn *VTCPConn) VClose() error {
 	conn.socket.mu.Lock()
 	defer conn.socket.mu.Unlock()
 
-	if conn.socket.State == StateEstablished {
+	switch conn.socket.State {
+	case StateEstablished, StateCloseWait:
 		// 等待所有数据被确认
 		for conn.socket.Unacknowledged != conn.socket.NextSeqNum {
 			conn.socket.mu.Unlock()
-			time.Sleep(1 * time.Second) // 等待一段时间
+			time.Sleep(100 * time.Millisecond) // 使用更短的等待时间
 			conn.socket.mu.Lock()
 		}
 
-		// 发送 FIN，进入 FIN_WAIT_1 状态
-		err := conn.socket.tcpProto.sendTCPPacket(conn.socket, header.TCPFlagFin, nil)
+		// 发送 FIN 包
+		err := conn.socket.tcpProto.sendTCPPacketConnect(conn.socket, header.TCPFlagFin, nil)
 		if err != nil {
 			return err
 		}
-		conn.socket.State = StateFinWait1
-	} else {
+
+		// 更新状态
+		if conn.socket.State == StateEstablished {
+			conn.socket.State = StateFinWait1
+			fmt.Printf("Socket %d transitioned to FIN_WAIT_1\n", conn.socket.ID)
+		} else if conn.socket.State == StateCloseWait {
+			conn.socket.State = StateLastAck
+			fmt.Printf("Socket %d transitioned to LAST_ACK\n", conn.socket.ID)
+		}
+	default:
 		return fmt.Errorf("socket is not in a state that can be closed")
 	}
 	return nil

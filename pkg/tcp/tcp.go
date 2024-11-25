@@ -170,6 +170,10 @@ func (tcpProto *TCPProtocol) HandleTCPPacket(ipHeader ipv4header.IPv4Header, tcp
 				fmt.Printf("Failed to send ACK for FIN: %v\n", err)
 			}
 			fmt.Printf("Received FIN, transitioning to CLOSE_WAIT on socket %d\n", socket.ID)
+			err = socket.tcpProto.sendTCPPacketConnect(socket, header.TCPFlagFin, nil)
+			if err != nil {
+				fmt.Printf("Failed to send FIN: %v\n", err)
+			}
 		}
 
 		// Handle ACKs
@@ -221,25 +225,6 @@ func (tcpProto *TCPProtocol) HandleTCPPacket(ipHeader ipv4header.IPv4Header, tcp
 			socket.State = StateFinWait2
 			fmt.Printf("Transition to FIN_WAIT_2 on socket %d\n", socket.ID)
 		}
-		if tcpHeader.Flags&header.TCPFlagFin != 0 {
-			// 收到对方的 FIN，发送 ACK，进入 TIME_WAIT 状态
-			socket.AckNum = tcpHeader.SeqNum + 1
-			err := tcpProto.sendTCPPacket(socket, header.TCPFlagAck, nil)
-			if err != nil {
-				fmt.Printf("Failed to send ACK for FIN: %v\n", err)
-			}
-			socket.State = StateTimeWait
-			fmt.Printf("Transition to TIME_WAIT on socket %d\n", socket.ID)
-			// 开始 TIME_WAIT 计时器，超时后关闭连接
-			go func() {
-				time.Sleep(2 * time.Minute)
-				socket.mu.Lock()
-				socket.State = StateClosed
-				socket.mu.Unlock()
-				tcpProto.manager.RemoveSocket(socket.ID)
-				fmt.Printf("Socket %d closed after TIME_WAIT\n", socket.ID)
-			}()
-		}
 	case StateFinWait2:
 		if tcpHeader.Flags&header.TCPFlagFin != 0 {
 			// 收到对方的 FIN，发送 ACK，进入 TIME_WAIT 状态
@@ -261,7 +246,6 @@ func (tcpProto *TCPProtocol) HandleTCPPacket(ipHeader ipv4header.IPv4Header, tcp
 			}()
 		}
 	case StateCloseWait:
-		// 应等待应用程序调用 VClose，发送 FIN，进入 LAST_ACK 状态
 		fmt.Printf("In CLOSE_WAIT state on socket %d\n", socket.ID)
 	case StateLastAck:
 		if tcpHeader.Flags&header.TCPFlagAck != 0 && tcpHeader.AckNum == socket.NextSeqNum {
