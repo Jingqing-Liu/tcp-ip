@@ -522,7 +522,7 @@ func (conn *VTCPConn) VClose() error {
 		}
 
 		// Send FIN packet to initiate connection termination.
-		err := conn.socket.tcpProto.sendTCPPacketConnect(conn.socket, header.TCPFlagFin, nil)
+		err := conn.socket.tcpProto.sendTCPPacketConnect(conn.socket, header.TCPFlagFin|header.TCPFlagAck, nil)
 		if err != nil {
 			return err
 		}

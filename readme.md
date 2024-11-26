@@ -1,4 +1,82 @@
-# IP-Team-26 Love and Peace
+# TCP-TEAM-26 Readme
+
+## 1. What are the key data structures that represent a connection?
+
+In our implementation, the primary data structures that represent a TCP connection are:
+
+- **`TCPProtocol` (`pkg/tcp/tcp.go`):**  
+  This struct encapsulates the TCP layer functionalities and maintains a reference to the `TCPManager`. It is responsible for handling incoming and outgoing TCP packets and orchestrating the connection states.
+
+- **`TCPManager` (`pkg/tcp/tcp.go`):**  
+  The `TCPManager` manages all active TCP connections (sockets). It maintains a map of socket IDs to their corresponding socket instances, handles the creation of new sockets for incoming connections, and manages the lifecycle of each connection.
+
+- **`Socket` (`pkg/tcp/socket.go` - assumed based on context):**  
+  Although not explicitly shown in the provided snippets, it's inferred that a `Socket` struct exists within the `TCPManager`. This struct likely contains critical fields such as:
+  - **State:** Represents the current state of the connection (e.g., `StateSynSent`, `StateEstablished`).
+  - **SendBuffer & ReceiveBuffer:** Queues for managing outgoing and incoming data, respectively.
+  - **Sequence Numbers:** Fields like `SeqNum` and `AckNum` to handle data sequencing and acknowledgments.
+  - **Window Size:** To manage flow control and ensure reliable data transmission.
+  - **Connection Parameters:** Such as source and destination IP addresses and ports.
+
+- **Channels (`packetChan`, `updateChan`, `triggeredUpdateCh`):**  
+  These channels facilitate asynchronous communication between different goroutines responsible for packet reception, processing, and protocol updates.
+
+## 2. At a high level, how does your TCP logic (sending, receiving, retransmissions, etc.) use threads, and how do they interact with each other (and your data structures)?
+
+Our TCP implementation leverages Go's concurrency model using **goroutines** and **channels** to handle various aspects of the TCP protocol efficiently. Here's an overview of how threading is utilized:
+
+1. **Packet Reception:**
+   - **Goroutine Responsible:**  
+     Each active network interface spawns a goroutine that continuously listens for incoming UDP packets using its `UDPConn`.
+   - **Interaction:**  
+     Upon receiving a packet, it encapsulates the data into a `Packet` structure and sends it to the `packetChan` for further processing.
+   
+2. **Packet Processing:**
+   - **Goroutine Responsible:**  
+     A dedicated goroutine runs the `processPackets()` function, which continuously receives packets from `packetChan`.
+   - **Interaction:**  
+     For each packet, it parses the IP header and, based on the protocol number, delegates the processing to the appropriate handler (e.g., `TCPProtocol.HandleTCPPacket`).
+
+3. **TCP Logic: Sending and Receiving:**
+   - **Goroutines Responsible:**  
+     - **Sending:**  
+       When data needs to be sent, such as in the `sendFile` function within `host_repl.go`, a new goroutine is spawned to handle the file transmission without blocking the main REPL interface.
+     - **Receiving:**  
+       The `receiveFile` function also runs as a goroutine to handle incoming file data concurrently.
+   - **Interaction:**  
+     These goroutines interact with the `TCPManager` to manage socket states, enqueue data for transmission, and handle acknowledgments.
+
+4. **Retransmissions and Timeout Handling:**
+   - **Goroutine Responsible:**  
+     The `TCPManager` likely has goroutines dedicated to monitoring unacknowledged packets and triggering retransmissions based on timeout events.
+   - **Interaction:**  
+     These goroutines monitor the send buffers and use timers to detect lost packets, ensuring reliable data transmission by retransmitting when necessary.
+
+5. **REPL Interfaces:**
+   - **Goroutine Responsible:**  
+     The Read-Eval-Print Loop (REPL) for both `vhost` and `vrouter` runs in the main goroutine, handling user inputs and commands.
+   - **Interaction:**  
+     Commands entered by the user can spawn additional goroutines for tasks like sending or receiving files, ensuring the REPL remains responsive.
+
+6. **Synchronization Mechanisms:**
+   - **Mutexes (`socketsMu`):**  
+     Used to protect shared data structures like the `sockets` map from concurrent access, ensuring thread-safe operations.
+   - **Channels:**  
+     Facilitate safe communication between goroutines without the need for explicit locks in many cases.
+
+## 3. If you could do this assignment again, what would you change? Any ideas for how you might improve performance?
+
+**Enhanced Buffer Management:**
+   - **Adaptive Retransmission Timeout (RTO):**  
+     Incorporate algorithms like Karn's algorithm or use more sophisticated RTO calculations to better handle varying network latencies.
+
+## 4. If you have any other major bugs or limitations not mentioned in the previous question, please describe the bug and how you have tried to debug the problem
+
+NA
+
+---
+
+# IP-TEAM-26
 
 ## Directory Structure
 

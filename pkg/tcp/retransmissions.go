@@ -30,7 +30,7 @@ func (socket *TCPSocket) startRetransmissionTimer() {
 const (
 	MaxRetransmissions = 5
 	MaxRTO             = 60 * time.Second
-	RTO_min            = 100 * time.Millisecond
+	RTO_min            = 1 * time.Millisecond
 )
 
 // handleRetransmissionTimeout handles the timeout event for retransmissions.

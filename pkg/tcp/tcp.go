@@ -170,7 +170,7 @@ func (tcpProto *TCPProtocol) HandleTCPPacket(ipHeader ipv4header.IPv4Header, tcp
 			}
 			fmt.Printf("Received FIN, transitioning to CLOSE_WAIT on socket %d\n", socket.ID)
 			// Send FIN to initiate connection termination.
-			err = socket.tcpProto.sendTCPPacketConnect(socket, header.TCPFlagFin, nil)
+			err = socket.tcpProto.sendTCPPacketConnect(socket, header.TCPFlagFin|header.TCPFlagAck, nil)
 			if err != nil {
 				fmt.Printf("Failed to send FIN: %v\n", err)
 			}
@@ -219,7 +219,7 @@ func (tcpProto *TCPProtocol) HandleTCPPacket(ipHeader ipv4header.IPv4Header, tcp
 		}
 	case StateFinWait2:
 		if tcpHeader.Flags&header.TCPFlagFin != 0 {
-			// Received FIN from the other side, send ACK and transition to TIME_WAIT.
+			// Received FIN from the other side, send ACK, transition to TIME_WAIT.
 			socket.AckNum = tcpHeader.SeqNum + 1
 			err := tcpProto.sendTCPPacket(socket, header.TCPFlagAck, nil)
 			if err != nil {
@@ -233,7 +233,7 @@ func (tcpProto *TCPProtocol) HandleTCPPacket(ipHeader ipv4header.IPv4Header, tcp
 				socket.mu.Lock()
 				socket.State = StateClosed
 				socket.mu.Unlock()
-				tcpProto.manager.RemoveSocket(socket.ID)
+				tcpProto.manager.RemoveSocket(socket.ID) // Correct removal after TIME_WAIT
 				fmt.Printf("Socket %d closed after TIME_WAIT\n", socket.ID)
 			}()
 		}
