@@ -9,25 +9,26 @@ import (
 	"github.com/google/netstack/tcpip/header"
 )
 
+// IPHandler defines the interface for handling IP packets.
 type IPHandler interface {
 	SendIPPacket(destIP netip.Addr, protocolNumber uint8, payload []byte) error
 	GetLocalIP() netip.Addr
 	ReceivePacket(remoteAddr netip.Addr, protocolNumber uint8, data []byte)
 }
 
-// IPPacket represents an IP packet with header and payload
+// IPPacket represents an IP packet with header and payload.
 type IPPacket struct {
 	IPHeader ipv4header.IPv4Header
 	Payload  []byte
 }
 
-// TCPProtocol represents the TCP layer
+// TCPProtocol represents the TCP layer.
 type TCPProtocol struct {
 	manager   *TCPManager
 	ipHandler IPHandler
 }
 
-// NewTCPProtocol creates a new TCPProtocol instance
+// NewTCPProtocol creates a new TCPProtocol instance.
 func NewTCPProtocol(ipHandler IPHandler, manager *TCPManager) *TCPProtocol {
 	return &TCPProtocol{
 		manager:   manager,
@@ -35,16 +36,17 @@ func NewTCPProtocol(ipHandler IPHandler, manager *TCPManager) *TCPProtocol {
 	}
 }
 
+// SetTCPProtocol sets the TCPProtocol for the TCPManager.
 func (tm *TCPManager) SetTCPProtocol(tcpProto *TCPProtocol) {
 	tm.tcpProto = tcpProto
 }
 
-// HandleTCPPacket handles received TCP packets
+// HandleTCPPacket handles received TCP packets.
 func (tcpProto *TCPProtocol) HandleTCPPacket(ipHeader ipv4header.IPv4Header, tcpHeader *header.TCPFields, tcpPayload []byte) {
-	// Find the corresponding socket
+	// Find the corresponding socket based on destination and source addresses and ports.
 	socket := tcpProto.manager.FindSocket(ipHeader.Dst, tcpHeader.DstPort, ipHeader.Src, tcpHeader.SrcPort)
 	if socket == nil {
-		// Check for listening socket
+		// Check for a listening socket if no matching socket is found.
 		listenSocket := tcpProto.manager.FindListeningSocket(ipHeader.Dst, tcpHeader.DstPort)
 		if listenSocket == nil {
 			fmt.Println("No matching socket found")
@@ -52,7 +54,7 @@ func (tcpProto *TCPProtocol) HandleTCPPacket(ipHeader ipv4header.IPv4Header, tcp
 		}
 
 		if tcpHeader.Flags&header.TCPFlagSyn != 0 {
-			// Create a new socket for the connection
+			// Create a new socket for the incoming connection.
 			newSocketID := tcpProto.manager.CreateConnectionSocket(
 				ipHeader.Dst, tcpHeader.DstPort,
 				ipHeader.Src, tcpHeader.SrcPort,
@@ -61,13 +63,13 @@ func (tcpProto *TCPProtocol) HandleTCPPacket(ipHeader ipv4header.IPv4Header, tcp
 			newSocket := tcpProto.manager.sockets[newSocketID]
 			newSocket.AckNum = tcpHeader.SeqNum + 1
 
-			// Send SYN-ACK
+			// Send SYN-ACK to acknowledge the connection request.
 			err := tcpProto.sendTCPPacketConnect(newSocket, header.TCPFlagSyn|header.TCPFlagAck, nil)
 			if err != nil {
 				fmt.Printf("Failed to send SYN-ACK: %v\n", err)
 			}
 
-			// Add new socket to acceptChan
+			// Add the new socket to the accept channel of the listening socket.
 			select {
 			case listenSocket.acceptChan <- newSocket:
 			default:
@@ -82,34 +84,30 @@ func (tcpProto *TCPProtocol) HandleTCPPacket(ipHeader ipv4header.IPv4Header, tcp
 	socket.mu.Lock()
 	defer socket.mu.Unlock()
 
-	// Handle based on current state
+	// Handle the packet based on the current state of the socket.
 	switch socket.State {
 	case StateSynSent:
-		// fmt.Printf("8")
 		if tcpHeader.Flags&(header.TCPFlagSyn|header.TCPFlagAck) == (header.TCPFlagSyn | header.TCPFlagAck) {
-			// fmt.Printf("9")
+			// Update acknowledgment number and transition to Established state.
 			socket.AckNum = tcpHeader.SeqNum + 1
 			socket.State = StateEstablished
 			socket.SendWindowSize = tcpHeader.WindowSize
-			// Send ACK
+			// Send ACK to finalize the connection establishment.
 			err := tcpProto.sendTCPPacket(socket, header.TCPFlagAck, nil)
 			if err != nil {
 				fmt.Printf("Failed to send ACK: %v\n", err)
 			}
 			fmt.Printf("Connection established on socket %d\n", socket.ID)
-			// fmt.Printf("10")
 		} else {
 			fmt.Printf("Unexpected packet flags during SYN-ACK handling on socket %d\n", socket.ID)
 		}
 	case StateSynReceived:
-		// fmt.Printf("11")
 		if tcpHeader.Flags&header.TCPFlagAck != 0 {
-			// Received ACK, connection established
+			// Received ACK, transition to Established state.
 			socket.State = StateEstablished
 			socket.AckNum = tcpHeader.SeqNum
 			socket.SendWindowSize = tcpHeader.WindowSize // Update SendWindowSize
 			fmt.Printf("Connection established on socket %d\n", socket.ID)
-			// fmt.Printf("12")
 		} else {
 			fmt.Printf("Unexpected packet flags during SYN_RECEIVED state on socket %d\n", socket.ID)
 		}
@@ -117,43 +115,43 @@ func (tcpProto *TCPProtocol) HandleTCPPacket(ipHeader ipv4header.IPv4Header, tcp
 		if len(tcpPayload) > 0 {
 			expectedSeqNum := socket.AckNum
 			if tcpHeader.SeqNum == expectedSeqNum {
-				// In-order segment
+				// In-order segment received.
 				socket.ReceiveBuffer = append(socket.ReceiveBuffer, tcpPayload...)
 				socket.AckNum += uint32(len(tcpPayload))
 				socket.RecvWindowSize -= uint16(len(tcpPayload))
 
-				// Signal data availability
+				// Signal data availability to the application.
 				select {
 				case socket.dataAvailable <- struct{}{}:
 				default:
 				}
 
-				// Process any buffered out-of-order segments
+				// Process any buffered out-of-order segments.
 				socket.processEarlyArrivals()
 
-				// Send ACK
+				// Send ACK to acknowledge received data.
 				err := tcpProto.sendTCPPacket(socket, header.TCPFlagAck, nil)
 				if err != nil {
 					fmt.Printf("Failed to send ACK: %v\n", err)
 				}
 			} else if tcpHeader.SeqNum > expectedSeqNum {
-				// Out-of-order segment
+				// Out-of-order segment received.
 				segment := ReceivedSegment{
 					seqNum: tcpHeader.SeqNum,
 					data:   tcpPayload,
 				}
 				socket.earlyArrivalQueue = append(socket.earlyArrivalQueue, segment)
 
-				// Send ACK for the last in-order segment
+				// Send ACK for the last in-order segment.
 				err := tcpProto.sendTCPPacket(socket, header.TCPFlagAck, nil)
 				if err != nil {
 					fmt.Printf("Failed to send ACK: %v\n", err)
 				}
 			} else {
-				// 处理重复的数据段
+				// Handle duplicate data segment.
 				fmt.Printf("Duplicate segment received, sending duplicate ACK\n")
 
-				// 发送ACK，确认已接收的最后一个按序段
+				// Send ACK to confirm the last in-order segment received.
 				err := tcpProto.sendTCPPacket(socket, header.TCPFlagAck, nil)
 				if err != nil {
 					fmt.Printf("Failed to send duplicate ACK: %v\n", err)
@@ -161,31 +159,34 @@ func (tcpProto *TCPProtocol) HandleTCPPacket(ipHeader ipv4header.IPv4Header, tcp
 			}
 		}
 
-		// Handle FIN
+		// Handle FIN flag for connection termination.
 		if tcpHeader.Flags&header.TCPFlagFin != 0 {
 			socket.State = StateCloseWait
 			socket.AckNum = tcpHeader.SeqNum + 1
+			// Send ACK for FIN.
 			err := tcpProto.sendTCPPacket(socket, header.TCPFlagAck, nil)
 			if err != nil {
 				fmt.Printf("Failed to send ACK for FIN: %v\n", err)
 			}
 			fmt.Printf("Received FIN, transitioning to CLOSE_WAIT on socket %d\n", socket.ID)
+			// Send FIN to initiate connection termination.
 			err = socket.tcpProto.sendTCPPacketConnect(socket, header.TCPFlagFin, nil)
 			if err != nil {
 				fmt.Printf("Failed to send FIN: %v\n", err)
 			}
 		}
 
-		// Handle ACKs
+		// Handle ACK flags.
 		if tcpHeader.Flags&header.TCPFlagAck != 0 {
 			if tcpHeader.AckNum > socket.Unacknowledged {
+				// Remove acknowledged segments from the retransmission queue.
 				socket.removeAcknowledgedSegments(tcpHeader.AckNum)
 				socket.Unacknowledged = tcpHeader.AckNum
 
-				// Update send window size
+				// Update the send window size based on the received window.
 				socket.SendWindowSize = tcpHeader.WindowSize
 
-				// Restart or stop retransmission timer
+				// Restart or stop the retransmission timer based on the queue state.
 				if len(socket.retransmissionQueue) > 0 {
 					socket.retransmissionTimer.Reset(socket.RTO)
 				} else {
@@ -195,39 +196,30 @@ func (tcpProto *TCPProtocol) HandleTCPPacket(ipHeader ipv4header.IPv4Header, tcp
 					}
 				}
 
-				// Notify send thread
+				// Notify the send thread that it can send more data.
 				if len(socket.sendChan) == 0 {
 					socket.sendChan <- true
 				}
-
 			}
-			// 更新发送窗口大小
+			// Update the send window size with the new value.
 			socket.SendWindowSize = tcpHeader.WindowSize
 
-			// 如果发送窗口大小非零，停止零窗口探测
+			// If the send window size is non-zero, stop zero window probing.
 			if socket.SendWindowSize > 0 && socket.zeroWindowProbing {
 				close(socket.zeroWindowProbeDone)
 				socket.zeroWindowProbeTicker.Stop()
 				socket.zeroWindowProbing = false
 			}
-
-			// // Notify send thread
-			// if len(socket.sendChan) == 0 {
-			// 	socket.sendChan <- true
-			// }
 		}
-
-		// fmt.Printf("HandleTCPPacket: Received packet with SeqNum=%d, AckNum=%d, Flags=%s, Payload=%s\n",
-		// 	tcpHeader.SeqNum, tcpHeader.AckNum, TCPFlagsAsString(tcpHeader.Flags), string(tcpPayload))
 	case StateFinWait1:
 		if tcpHeader.Flags&header.TCPFlagAck != 0 {
-			// 收到对 FIN 的 ACK，进入 FIN_WAIT_2 状态
+			// Received ACK for FIN, transition to FIN_WAIT_2 state.
 			socket.State = StateFinWait2
 			fmt.Printf("Transition to FIN_WAIT_2 on socket %d\n", socket.ID)
 		}
 	case StateFinWait2:
 		if tcpHeader.Flags&header.TCPFlagFin != 0 {
-			// 收到对方的 FIN，发送 ACK，进入 TIME_WAIT 状态
+			// Received FIN from the other side, send ACK and transition to TIME_WAIT.
 			socket.AckNum = tcpHeader.SeqNum + 1
 			err := tcpProto.sendTCPPacket(socket, header.TCPFlagAck, nil)
 			if err != nil {
@@ -235,7 +227,7 @@ func (tcpProto *TCPProtocol) HandleTCPPacket(ipHeader ipv4header.IPv4Header, tcp
 			}
 			socket.State = StateTimeWait
 			fmt.Printf("Transition to TIME_WAIT on socket %d\n", socket.ID)
-			// 开始 TIME_WAIT 计时器
+			// Start the TIME_WAIT timer to ensure all packets are processed before closing.
 			go func() {
 				time.Sleep(2 * time.Minute)
 				socket.mu.Lock()
@@ -249,7 +241,7 @@ func (tcpProto *TCPProtocol) HandleTCPPacket(ipHeader ipv4header.IPv4Header, tcp
 		fmt.Printf("In CLOSE_WAIT state on socket %d\n", socket.ID)
 	case StateLastAck:
 		if tcpHeader.Flags&header.TCPFlagAck != 0 && tcpHeader.AckNum == socket.NextSeqNum {
-			// 收到对 FIN 的 ACK，关闭连接
+			// Received ACK for FIN, close the connection.
 			socket.State = StateClosed
 			tcpProto.manager.RemoveSocket(socket.ID)
 			fmt.Printf("Connection closed on socket %d\n", socket.ID)

@@ -7,6 +7,7 @@ import (
 	"github.com/google/netstack/tcpip/header"
 )
 
+// sendTCPPacket sends a TCP packet with the specified flags and payload.
 func (tcpProto *TCPProtocol) sendTCPPacket(socket *TCPSocket, flags uint8, payload []byte) error {
 	// Build TCP header
 	tcpHdr := header.TCPFields{
@@ -36,11 +37,11 @@ func (tcpProto *TCPProtocol) sendTCPPacket(socket *TCPSocket, flags uint8, paylo
 		return err
 	}
 
+	// Uncomment the following line for debugging purposes
 	// fmt.Printf("sendTCPPacket: Sending packet with SeqNum=%d, AckNum=%d, Flags=%s, Payload=%s\n",
 	// 	tcpHdr.SeqNum, tcpHdr.AckNum, TCPFlagsAsString(tcpHdr.Flags), string(payload))
 
-	// After sending the packet
-	// 仅在需要重传时，将包加入重传队列
+	// After sending the packet, enqueue it for retransmission if necessary
 	if shouldRetransmit(flags, len(payload)) {
 		segment := RetransmissionSegment{
 			seqNum:          tcpHdr.SeqNum,
@@ -51,7 +52,8 @@ func (tcpProto *TCPProtocol) sendTCPPacket(socket *TCPSocket, flags uint8, paylo
 		}
 
 		socket.retransmissionQueue = append(socket.retransmissionQueue, segment)
-		// 启动重传定时器（如果未运行）
+
+		// Start the retransmission timer if it's not already running
 		if socket.retransmissionTimer == nil {
 			socket.startRetransmissionTimer()
 		}
@@ -67,11 +69,13 @@ func (tcpProto *TCPProtocol) sendTCPPacket(socket *TCPSocket, flags uint8, paylo
 	return nil
 }
 
+// shouldRetransmit determines whether a packet should be retransmitted based on flags and payload length.
 func shouldRetransmit(flags uint8, payloadLen int) bool {
-	// 需要重传的条件：
-	// 1. 包含数据
-	// 2. 包含 SYN 或 FIN 标志
-	// 3. 包含 SYN-ACK 标志（可以根据具体实现调整）
+	// Conditions for retransmission:
+	// 1. Contains data
+	// 2. Contains SYN or FIN flags
+	// 3. Can be adjusted based on specific implementation to include SYN-ACK flags
+
 	if payloadLen > 0 {
 		return true
 	}
@@ -81,6 +85,7 @@ func shouldRetransmit(flags uint8, payloadLen int) bool {
 	return false
 }
 
+// sendTCPPacketConnect sends a TCP packet during connection establishment.
 func (tcpProto *TCPProtocol) sendTCPPacketConnect(socket *TCPSocket, flags uint8, payload []byte) error {
 	// Build TCP header
 	tcpHdr := header.TCPFields{
@@ -110,7 +115,8 @@ func (tcpProto *TCPProtocol) sendTCPPacketConnect(socket *TCPSocket, flags uint8
 		return err
 	}
 
-	// fmt.Printf("sendTCPPacket: Sending packet with SeqNum=%d, AckNum=%d, Flags=%s, Payload=%s\n",
+	// Uncomment the following line for debugging purposes
+	// fmt.Printf("sendTCPPacketConnect: Sending packet with SeqNum=%d, AckNum=%d, Flags=%s, Payload=%s\n",
 	// 	tcpHdr.SeqNum, tcpHdr.AckNum, TCPFlagsAsString(tcpHdr.Flags), string(payload))
 
 	// After sending, update NextSeqNum
@@ -119,6 +125,39 @@ func (tcpProto *TCPProtocol) sendTCPPacketConnect(socket *TCPSocket, flags uint8
 		increment++
 	}
 	socket.NextSeqNum += increment
+
+	return nil
+}
+
+// sendTCPPacketWithSeqNum sends a TCP packet with the specified sequence number and payload.
+func (tcpProto *TCPProtocol) sendTCPPacketWithSeqNum(socket *TCPSocket, seqNum uint32, payload []byte) error {
+	tcpHdr := header.TCPFields{
+		SrcPort:       socket.LocalPort,
+		DstPort:       socket.RemotePort,
+		SeqNum:        seqNum,
+		AckNum:        socket.AckNum,
+		DataOffset:    TcpHeaderLen,
+		Flags:         header.TCPFlagAck,
+		WindowSize:    socket.RecvWindowSize,
+		Checksum:      0,
+		UrgentPointer: 0,
+	}
+
+	// Compute the TCP checksum for the header and payload.
+	tcpHdr.Checksum = ComputeTCPChecksum(&tcpHdr, socket.LocalIP, socket.RemoteIP, payload)
+
+	// Encode the TCP header into bytes.
+	tcpHeaderBytes := make(header.TCP, TcpHeaderLen)
+	tcpHeaderBytes.Encode(&tcpHdr)
+	// Combine the header and payload to form the TCP packet.
+	tcpPacket := append(tcpHeaderBytes, payload...)
+
+	// Send the TCP packet via the IP handler.
+	err := tcpProto.ipHandler.SendIPPacket(socket.RemoteIP, uint8(IpProtoTcp), tcpPacket)
+	if err != nil {
+		fmt.Printf("Failed to send TCP packet: %v\n", err)
+		return err
+	}
 
 	return nil
 }

@@ -3,10 +3,9 @@ package tcp
 import (
 	"fmt"
 	"time"
-
-	"github.com/google/netstack/tcpip/header"
 )
 
+// RetransmissionSegment represents a segment that needs to be retransmitted.
 type RetransmissionSegment struct {
 	seqNum          uint32
 	data            []byte
@@ -15,21 +14,26 @@ type RetransmissionSegment struct {
 	RTO             time.Duration
 }
 
+// ReceivedSegment represents a segment that has been received.
 type ReceivedSegment struct {
 	seqNum uint32
 	data   []byte
 }
 
+// startRetransmissionTimer initializes the retransmission timer with the current RTO.
 func (socket *TCPSocket) startRetransmissionTimer() {
 	socket.retransmissionTimer = time.AfterFunc(socket.RTO, func() {
 		socket.handleRetransmissionTimeout()
 	})
 }
 
-const MaxRetransmissions = 5
-const MaxRTO = 60 * time.Second
-const RTO_min = 100 * time.Millisecond
+const (
+	MaxRetransmissions = 5
+	MaxRTO             = 60 * time.Second
+	RTO_min            = 100 * time.Millisecond
+)
 
+// handleRetransmissionTimeout handles the timeout event for retransmissions.
 func (socket *TCPSocket) handleRetransmissionTimeout() {
 	socket.mu.Lock()
 	defer socket.mu.Unlock()
@@ -38,51 +42,51 @@ func (socket *TCPSocket) handleRetransmissionTimeout() {
 		return
 	}
 
-	// fmt.Printf("13")
 	segment := &socket.retransmissionQueue[0]
 	segment.retransmitCount++
 	if segment.retransmitCount > MaxRetransmissions {
-		// fmt.Printf("Exceeded max retransmissions, closing socket %d\n", socket.ID)
+		// Exceeded maximum retransmissions, closing the socket.
 		socket.State = StateClosed
 		socket.manager.RemoveSocket(socket.ID)
 		return
 	}
 
-	// 检查接收窗口是否足够
+	// Check if the send window is sufficient for retransmission.
 	if socket.SendWindowSize < uint16(len(segment.data)) {
-		// 窗口不足，等待窗口更新后重传
+		// Window is too small, wait for window update before retransmitting.
 		fmt.Printf("Socket %d: Receiver window (%d) too small for retransmission (%d). Waiting...\n",
 			socket.ID, socket.SendWindowSize, len(segment.data))
-		// 重新启动定时器，以便稍后再次尝试
+		// Restart the timer to attempt retransmission later.
 		socket.startRetransmissionTimer()
 		return
 	}
 
-	// Double RTO up to MaxRTO
+	// Double RTO up to the maximum RTO.
 	socket.RTO *= 2
 	if socket.RTO > MaxRTO {
 		socket.RTO = MaxRTO
 	}
-	// fmt.Printf("14")
-	// Retransmit segment
+
+	// Retransmit the segment.
 	err := socket.tcpProto.sendTCPPacketWithSeqNum(socket, segment.seqNum, segment.data)
 	if err != nil {
 		fmt.Printf("Failed to retransmit segment: %v\n", err)
 	}
 
-	// Update sendTime to now
+	// Update sendTime to the current time.
 	segment.sendTime = time.Now()
 
-	// Restart the timer
+	// Restart the retransmission timer.
 	socket.startRetransmissionTimer()
 }
 
+// removeAcknowledgedSegments removes segments from the retransmission queue that have been acknowledged.
 func (socket *TCPSocket) removeAcknowledgedSegments(ackNum uint32) {
 	newQueue := []RetransmissionSegment{}
 	for _, segment := range socket.retransmissionQueue {
 		segmentEndSeqNum := segment.seqNum + uint32(len(segment.data))
 		if segmentEndSeqNum <= ackNum {
-			// Segment acknowledged
+			// Segment has been acknowledged.
 			sampleRTT := time.Since(segment.sendTime)
 			socket.updateRTT(sampleRTT)
 		} else {
@@ -92,18 +96,23 @@ func (socket *TCPSocket) removeAcknowledgedSegments(ackNum uint32) {
 	socket.retransmissionQueue = newQueue
 }
 
+// updateRTT updates the estimated RTT and deviation based on the sample RTT.
 func (socket *TCPSocket) updateRTT(sampleRTT time.Duration) {
 	alpha := 0.125
 	beta := 0.25
 
 	if socket.estimatedRTT == 0 {
+		// Initialize RTT estimations if they haven't been set yet.
 		socket.estimatedRTT = sampleRTT
 		socket.devRTT = sampleRTT / 2
 	} else {
+		// Update the estimated RTT using the exponential weighted moving average.
 		socket.estimatedRTT = time.Duration((1-alpha)*float64(socket.estimatedRTT) + alpha*float64(sampleRTT))
+		// Update the RTT deviation.
 		socket.devRTT = time.Duration((1-beta)*float64(socket.devRTT) + beta*float64(absDuration(sampleRTT-socket.estimatedRTT)))
 	}
 
+	// Calculate the new RTO based on the updated RTT estimations.
 	socket.RTO = socket.estimatedRTT + 4*socket.devRTT
 	if socket.RTO < RTO_min {
 		socket.RTO = RTO_min
@@ -112,6 +121,7 @@ func (socket *TCPSocket) updateRTT(sampleRTT time.Duration) {
 	}
 }
 
+// absDuration returns the absolute value of a time.Duration.
 func absDuration(d time.Duration) time.Duration {
 	if d < 0 {
 		return -d
@@ -119,35 +129,7 @@ func absDuration(d time.Duration) time.Duration {
 	return d
 }
 
-func (tcpProto *TCPProtocol) sendTCPPacketWithSeqNum(socket *TCPSocket, seqNum uint32, payload []byte) error {
-	tcpHdr := header.TCPFields{
-		SrcPort:       socket.LocalPort,
-		DstPort:       socket.RemotePort,
-		SeqNum:        seqNum,
-		AckNum:        socket.AckNum,
-		DataOffset:    TcpHeaderLen,
-		Flags:         header.TCPFlagAck,
-		WindowSize:    socket.RecvWindowSize,
-		Checksum:      0,
-		UrgentPointer: 0,
-	}
-
-	tcpHdr.Checksum = ComputeTCPChecksum(&tcpHdr, socket.LocalIP, socket.RemoteIP, payload)
-
-	tcpHeaderBytes := make(header.TCP, TcpHeaderLen)
-	tcpHeaderBytes.Encode(&tcpHdr)
-	tcpPacket := append(tcpHeaderBytes, payload...)
-
-	err := tcpProto.ipHandler.SendIPPacket(socket.RemoteIP, uint8(IpProtoTcp), tcpPacket)
-	if err != nil {
-		fmt.Printf("Failed to send TCP packet: %v\n", err)
-		return err
-	}
-
-	// fmt.Printf("Retransmitted packet with SeqNum=%d\n", seqNum)
-	return nil
-}
-
+// processEarlyArrivals processes segments that have arrived out of order.
 func (socket *TCPSocket) processEarlyArrivals() {
 	expectedSeqNum := socket.AckNum
 
@@ -156,6 +138,7 @@ func (socket *TCPSocket) processEarlyArrivals() {
 		var index int
 		var segment ReceivedSegment
 
+		// Search for the segment that matches the expected sequence number.
 		for i, seg := range socket.earlyArrivalQueue {
 			if seg.seqNum == expectedSeqNum {
 				found = true
@@ -166,20 +149,26 @@ func (socket *TCPSocket) processEarlyArrivals() {
 		}
 
 		if found {
+			// Remove the segment from the early arrival queue.
 			socket.earlyArrivalQueue = append(socket.earlyArrivalQueue[:index], socket.earlyArrivalQueue[index+1:]...)
 
+			// Append the data to the receive buffer.
 			socket.ReceiveBuffer = append(socket.ReceiveBuffer, segment.data...)
+			// Update the acknowledgment number.
 			socket.AckNum += uint32(len(segment.data))
+			// Decrease the receive window size.
 			socket.RecvWindowSize -= uint16(len(segment.data))
 
-			// Signal data availability
+			// Signal that data is available for processing.
 			select {
 			case socket.dataAvailable <- struct{}{}:
 			default:
 			}
 
+			// Update the expected sequence number for the next segment.
 			expectedSeqNum = socket.AckNum
 		} else {
+			// No matching segment found; exit the loop.
 			break
 		}
 	}
