@@ -262,3 +262,28 @@ Both programs initialize the `IPStack` with configurations parsed from `.lnx` fi
 6. **Route Synchronization:**
    - Routes can be added or removed dynamically based on RIP periodic updates or triggered updates.
    - The routing table is synchronized with the IP stack's routing information to ensure consistency.
+
+## Performance Testing
+
+  In accordance with the project requirements, we have tested and compared the performance of our implementation and the reference node when sending large files. The test was conducted by transmitting a file of at least 1MB over a linear -r1h2 network without packet loss.
+
+  **Test File**
+  ```bash
+  $ ls -lh test.txt
+  -rw-r--r-- 1 cs1680-user cs1680-user 2.0M Dec  5 12:34 test.txt
+  ```
+  The size of the test file is 2.0MB.
+
+  **Test Results**
+  - Reference node runtime: 1.0595 seconds
+  - Our implementation runtime: 0.395 seconds
+  
+  **Result Analysis**
+  - Under the same test conditions, our implementation's performance is within the same order of magnitude as the reference node, with a significantly better transmission time. This demonstrates that our implementation meets the project's performance requirements.
+
+## “annotate” the following items in your capture file:
+
+- The 3-way handshake 1-2-3
+- One segment sent and acknowledged -4-53
+- One segment that is retransmitted -131-139
+- Connection teardown -1643-1646
