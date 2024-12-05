@@ -421,6 +421,7 @@ func (conn *VTCPConn) VRead(buf []byte) (int, error) {
 		if conn.socket.State == StateCloseWait {
 			// Connection has received FIN, but there may still be data to read.
 			if len(conn.socket.ReceiveBuffer) == 0 {
+				fmt.Println("VRead: Connection is in CLOSE_WAIT and buffer is empty, returning EOF")
 				return 0, io.EOF
 			}
 			break
@@ -435,6 +436,12 @@ func (conn *VTCPConn) VRead(buf []byte) (int, error) {
 	n := copy(buf, conn.socket.ReceiveBuffer)
 	conn.socket.ReceiveBuffer = conn.socket.ReceiveBuffer[n:]
 	conn.socket.RecvWindowSize += uint16(n) // Update the receive window size.
+
+	// After reading, check if we're in CLOSE_WAIT and buffer is empty
+	if conn.socket.State == StateCloseWait && len(conn.socket.ReceiveBuffer) == 0 {
+		fmt.Println("VRead: Connection is in CLOSE_WAIT and buffer is empty after reading, returning EOF")
+		return n, io.EOF
+	}
 
 	return n, nil
 }
@@ -511,6 +518,7 @@ VClose only initiates the close process—it MUST NOT block. Consequently, VClos
 func (conn *VTCPConn) VClose() error {
 	conn.socket.mu.Lock()
 	defer conn.socket.mu.Unlock()
+	fmt.Printf("VClose: Called on socket %d\n", conn.socket.ID)
 
 	switch conn.socket.State {
 	case StateEstablished, StateCloseWait:
@@ -612,4 +620,11 @@ func (socket *TCPSocket) zeroWindowProbeLoop() {
 			return
 		}
 	}
+}
+
+// RemoveSocketByID removes a socket from the sockets map by its ID.
+func (tm *TCPManager) RemoveSocketByID(socketID int) {
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
+	delete(tm.sockets, socketID)
 }

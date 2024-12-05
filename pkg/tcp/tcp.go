@@ -161,18 +161,20 @@ func (tcpProto *TCPProtocol) HandleTCPPacket(ipHeader ipv4header.IPv4Header, tcp
 
 		// Handle FIN flag for connection termination.
 		if tcpHeader.Flags&header.TCPFlagFin != 0 {
+			fmt.Printf("HandleTCPPacket: Received FIN on socket %d, current state: %s\n", socket.ID, socket.State)
 			socket.State = StateCloseWait
+			fmt.Printf("HandleTCPPacket: State updated to CLOSE_WAIT on socket %d\n", socket.ID)
 			socket.AckNum = tcpHeader.SeqNum + 1
 			// Send ACK for FIN.
 			err := tcpProto.sendTCPPacket(socket, header.TCPFlagAck, nil)
 			if err != nil {
 				fmt.Printf("Failed to send ACK for FIN: %v\n", err)
 			}
-			fmt.Printf("Received FIN, transitioning to CLOSE_WAIT on socket %d\n", socket.ID)
-			// Send FIN to initiate connection termination.
-			err = socket.tcpProto.sendTCPPacketConnect(socket, header.TCPFlagFin|header.TCPFlagAck, nil)
-			if err != nil {
-				fmt.Printf("Failed to send FIN: %v\n", err)
+			fmt.Printf("HandleTCPPacket: tcpHeader.State = %s\n", socket.State)
+			// Signal data availability to unblock VRead
+			select {
+			case socket.dataAvailable <- struct{}{}:
+			default:
 			}
 		}
 
@@ -229,12 +231,13 @@ func (tcpProto *TCPProtocol) HandleTCPPacket(ipHeader ipv4header.IPv4Header, tcp
 			fmt.Printf("Transition to TIME_WAIT on socket %d\n", socket.ID)
 			// Start the TIME_WAIT timer to ensure all packets are processed before closing.
 			go func() {
-				time.Sleep(2 * time.Minute)
+				time.Sleep(5 * time.Second)
 				socket.mu.Lock()
 				socket.State = StateClosed
 				socket.mu.Unlock()
-				tcpProto.manager.RemoveSocket(socket.ID) // Correct removal after TIME_WAIT
 				fmt.Printf("Socket %d closed after TIME_WAIT\n", socket.ID)
+
+				socket.manager.RemoveSocketByID(socket.ID)
 			}()
 		}
 	case StateCloseWait:
@@ -243,8 +246,9 @@ func (tcpProto *TCPProtocol) HandleTCPPacket(ipHeader ipv4header.IPv4Header, tcp
 		if tcpHeader.Flags&header.TCPFlagAck != 0 && tcpHeader.AckNum == socket.NextSeqNum {
 			// Received ACK for FIN, close the connection.
 			socket.State = StateClosed
-			tcpProto.manager.RemoveSocket(socket.ID)
 			fmt.Printf("Connection closed on socket %d\n", socket.ID)
+			// 从 sockets 映射中移除套接字
+			socket.manager.RemoveSocketByID(socket.ID)
 		}
 	default:
 		fmt.Printf("Unhandled state %s on socket %d\n", socket.State, socket.ID)

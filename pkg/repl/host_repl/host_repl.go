@@ -253,11 +253,7 @@ func StartREPL(ipStack *protocol.IPStack, tcpManager *tcp.TCPManager, tcpProto *
 			default:
 				fmt.Printf("Unknown socket type for ID %d\n", socketID)
 			}
-			// Remove the socket from the map
-			socketsMu.Lock()
-			delete(sockets, socketID)
-			socketsMu.Unlock()
-			// No output expected on successful close
+
 		case "ls":
 			// ls: List all sockets
 			fmt.Println("SID      LAddr LPort      RAddr RPort       Status")
@@ -457,6 +453,7 @@ func receiveFile(destFile string, port uint16, tcpProto *tcp.TCPProtocol, socket
 		fmt.Printf("Error accepting connection: %v\n", err)
 		return
 	}
+	defer conn.VClose()
 
 	// Remove listener socket after accepting one connection
 	socketsMu.Lock()
@@ -464,30 +461,32 @@ func receiveFile(destFile string, port uint16, tcpProto *tcp.TCPProtocol, socket
 	socketsMu.Unlock()
 
 	file, err := os.Create(destFile)
-	defer file.Close()
 	if err != nil {
 		fmt.Printf("Error creating file %s: %v\n", destFile, err)
 		return
 	}
-	defer conn.VClose()
+	defer file.Close()
 
 	totalBytes := 0
 	buf := make([]byte, 1024)
 	for {
 		n, err := conn.VRead(buf)
-		if err != nil {
-			if err == io.EOF {
-				break
-			}
+		if err != nil && err != io.EOF {
 			fmt.Printf("Error reading from connection: %v\n", err)
 			return
 		}
-		_, err = file.Write(buf[:n])
-		if err != nil {
-			fmt.Printf("Error writing to file: %v\n", err)
-			return
+		if n > 0 {
+			_, err = file.Write(buf[:n])
+			if err != nil {
+				fmt.Printf("Error writing to file: %v\n", err)
+				return
+			}
+			totalBytes += n
+		}
+		if err == io.EOF {
+			fmt.Println("receiveFile: Reached EOF, closing connection")
+			break
 		}
 	}
-
 	fmt.Printf("Received %d total bytes\n", totalBytes)
 }
